@@ -31,21 +31,18 @@
 
 Windcros is an open-source browser for **Windows, macOS, and Linux**, powered by Electron and Chromium. It brings real web tabs, split-screen browsing, deep customization, and live Discord Rich Presence together in one desktop app.
 
-## ✨ Features
+## Features
+WindCros is a feature rich browser featuring the essentials everyone needs with a few nice QOL features such as:
+- **Split-screen browsing**: Work with two pages side by side. No more need to constantly switch tabs !
+- **Stay productive**: We offer a notepad so you can stay productive and take notes without leaving the browser !
+- **Always up to date**: We check for security flaws every Saturday so you can stay secured and stop worrying about your data.
+- **Discord Rich Presence**: Want to flex ? Show what you're doing on Discord with the Rich Presence feature !
+- **Customizable**: The default theme looks boring ? Change it !
 
-- **Real browser tabs** — pages run in Chromium webviews, with links and popups opening as in-app tabs.
-- **Split-screen browsing** — work with two pages side by side.
-- **Built-in tools** — bookmarks, history, downloads, a notepad, and site permissions.
-- **Download progress** — an automatic popup shows download status and percentage.
-- **Google search by default** — choose another search provider in Settings.
-- **Stay up to date** — release checks show new versions on the homepage and in a notification.
-- **Discord Rich Presence** — share your browsing activity with privacy controls.
-- **Personalize your browser** — themes, accents, wallpapers, tab layouts, and more.
-- **Right-click tools** — access page, link, image, and media actions, plus Inspect Element and DevTools.
+## Download
+WindCros is **free and open-source under the MIT license**.
 
-## ⬇️ Download
-
-Get the latest build from **[GitHub Releases](https://github.com/Samiyyan/windcros/releases/latest)**.
+Get the latest build today from **[GitHub Releases](https://github.com/Samiyyan/windcros/releases/latest)**.
 
 | Platform | Available builds |
 | --- | --- |
@@ -55,7 +52,9 @@ Get the latest build from **[GitHub Releases](https://github.com/Samiyyan/windcr
 
 > **macOS note:** Builds are unsigned. On first launch, right-click the app and choose **Open**.
 
-## 🚀 Run locally
+## Run locally
+
+If you hate yourself and want to run the whole thing locally then...
 
 Install [Node.js 20 or newer](https://nodejs.org/), then run these commands from the project folder:
 
@@ -74,18 +73,14 @@ npm run dist:dir   # build an unpacked app for testing
 npm run dist:win   # build Windows installer and zip
 ```
 
-## 🔄 Updates
-
-Windcros checks for new GitHub releases when it starts and periodically while it is open. When a newer version is available, a small popup links to the release, and the homepage shows the update status. Download the matching installer from the release page to update.
-
-## 🤝 Community
+## Community
 
 Questions, ideas, or just want to hang out? **[Join the Windcros Discord](https://discord.gg/2d7E8vAJMv).**
 
-## 🛠️ Contributing
+## Contributing
 
 Bug reports and contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started. The project’s CI runs sanity checks and builds installers for Windows, macOS, and Linux.
 
-## 📄 License
+## License
 
 Windcros is released under the [MIT License](LICENSE).
