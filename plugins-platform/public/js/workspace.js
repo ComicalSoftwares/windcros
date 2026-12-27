@@ -175,9 +175,14 @@ function buildTree() {
   state.files.forEach((_c, path) => {
     const parts = path.split('/');
     let node = tree;
+    const full = [];
     parts.forEach((seg, i) => {
+      full.push(seg);
       const isFile = i === parts.length - 1;
-      if (isFile) node['\u0000file:' + seg] = true;
+      // Key = '\u0000file:' + FULL path (6-char prefix). renderTree slices(6)
+      // to recover the path and shows only lastSeg(name); the nested folders
+      // that built this node are implicit in the key, so data-path is intact.
+      if (isFile) node['\u0000file:' + full.join('/')] = true;
       else { node[seg] = node[seg] || {}; node = node[seg]; }
     });
   });
@@ -196,12 +201,13 @@ function renderTree() {
     });
     for (const k of keys) {
       if (k.startsWith('\u0000file:')) {
-        const path = k.slice(7);
+        const path = k.slice(6); // '\u0000file:' is 6 chars, not 7 — keeps the first letter
         if (path.endsWith('/.keep')) continue; // folder placeholder, hidden from tree
+        const name = lastSeg(path); // show only the name, keep full path for data-path/active/delete
         const active = path === state.activePath;
         parts.push(`<div class="file ${active ? 'active' : ''}" data-path="${esc(path)}" style="padding-left:${10 + depth * 16}px">
           <span style="color:var(--muted);width:12px;text-align:center">${FILE_GLYPH}</span>
-          <span class="grow2 nm">${esc(lastSeg(path))}</span>
+          <span class="grow2 nm">${esc(name)}</span>
           <span class="del" data-del="${esc(path)}" title="Delete file">x</span>
         </div>`);
       } else {
@@ -259,7 +265,7 @@ function initEditor() {
       state.monaco.editor.defineTheme('ws-dark', {
         base: 'vs-dark', inherit: true, rules: [], colors: {
           'editor.background': '#0f1220',
-          'editor.lineHighlightBackground': 'rgba(255,255,255,.03)',
+          'editor.lineHighlightBackground': '#ffffff08',
         },
       });
       const el = $('#editor');
@@ -356,6 +362,17 @@ function loadIntoActiveEditor() {
 }
 
 function urlSafe(path) { return path.split('/').map(encodeURIComponent).join('/'); }
+
+/* Drop Monaco's cached model for a path so a later reopen can't surface stale
+ * content (e.g. after the file is deleted or renamed). Models are keyed by URI
+ * and persist in Monaco's model cache until disposed. */
+function disposeModelFor(path) {
+  if (!state.monaco || !state.monaco.editor || !path) return;
+  try {
+    const model = state.monaco.editor.getModel(state.monaco.Uri.parse('file:///' + urlSafe(path)));
+    if (model) model.dispose();
+  } catch { /* fallback editor / no monaco yet */ }
+}
 
 // ---------------------------------------------------------------------------
 // Manifest panel visibility + sync
@@ -501,7 +518,7 @@ function validate() {
     const bytes = byteLen(content);
     total += bytes;
     if (bytes > MAX_FILE_BYTES) errors.push({ level: 'error', message: `"${path}" is ${(bytes / 1024).toFixed(0)} KB — over the 512 KB per-file limit.` });
-    if (/\.(py|pyc|txt|md)$/i.test(path) && /(\brm\s+-rf|shutil\.rmtree|os\.system|subprocess\.|Popen\s*\(|eval\s*\(|exec\s*\(|compile\s*\(|__import__\s*\(|base64\.b64decode)/i.test(content)) {
+    if (/\.(py|pyc|txt|md)$/i.test(path) && /(\brm\s+-rf|shutil\.rmtree|os\.system|subprocess\.|Popen\s*\(|eval\s*\(|exec\s*\(|(?<!\.)compile\s*\(|__import__\s*\(|base64\.b64decode)/i.test(content)) {
       errors.push({ level: 'error', message: `Suspicious pattern detected in "${path}" — it will be refused by the server.` });
     }
   });
@@ -596,6 +613,7 @@ function deleteFile(path) {
   if (!confirm(`Delete "${path}"?\nThis is removed from the draft and will not be submitted.`)) return;
   state.files.delete(path);
   state.dirty = true; saveDraft();
+  disposeModelFor(path);
   if (state.activePath === path) {
     state.activePath = null;
     closeActiveEditor();
@@ -615,6 +633,7 @@ function renameFile(path) {
   state.files.delete(path);
   state.files.set(target, content);
   state.dirty = true; saveDraft();
+  disposeModelFor(path); // drop the old path's cached model so it can't reopen stale
   if (state.activePath === path) openFile(target);
   renderTree();
   scheduleValidation();
@@ -628,7 +647,7 @@ function closeActiveEditor() {
   $('#delete-btn').hidden = true;
   $('#manifest-panel').hidden = true;
   $('#editor-empty').hidden = false;
-  if (state.editor) state.editor.setModel(null);
+  if (state.editor) { disposeModelFor(state.activePath); state.editor.setModel(null); }
   else if (state.fallback) state.fallback.value = '';
 }
 

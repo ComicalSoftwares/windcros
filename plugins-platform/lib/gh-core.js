@@ -95,8 +95,10 @@ function createAppJWT(appId, privateKeyPem, ttlSeconds = 600) {
 // Exchange an app JWT for an installation access token (server-side only).
 async function getInstallationToken() {
   const appId = env('GITHUB_APP_ID');
-  const privateKey = env('GITHUB_APP_PRIVATE_KEY');
   const installationId = env('GITHUB_APP_INSTALLATION_ID');
+  // The private key env var may arrive as a multiline PEM, a one-line PEM with
+  // literal "\n" sequences, or base64. Normalize it before signing the JWT.
+  const privateKey = normalizePrivateKey(env('GITHUB_APP_PRIVATE_KEY'));
   const jwt = createAppJWT(appId, privateKey);
   const res = await fetch(`${apiURL()}/app/installations/${installationId}/access_tokens`, {
     method: 'POST',

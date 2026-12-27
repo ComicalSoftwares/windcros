@@ -86,10 +86,13 @@ module.exports = async function handler(req, res) {
               published = false;
             }
           }
-          await admin.from('plugins').update({
-            status: published ? 'published' : 'merged_pending_catalog',
-            published_at: published ? new Date().toISOString() : null,
-          }).eq('plugin_id', pluginId);
+          // Update the plugin workspace row for this submission. Use only the
+          // statuses allowed by plugin_workspaces.status. If the catalog doesn't
+          // yet reflect the merge, mark it 'merged' (the merge itself happened);
+          // the store flips to 'published' once the catalog entry lands.
+          await admin.from('plugin_workspaces').update({
+            status: published ? 'published' : 'merged',
+          }).eq('plugin_id', pluginId).eq('branch', headBranch);
         }
       }
     }

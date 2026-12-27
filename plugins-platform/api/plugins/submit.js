@@ -12,6 +12,7 @@ const { getAdminClient, env } = require('../../lib/shared');
 const {
   getInstallationToken, repoPath, baseBranch, getBaseSha, createBranch,
   createCommit, createPR, getPRForBranch, validatePluginId, validateRelPath,
+  readCatalogAtRef,
 } = require('../../lib/gh-core');
 
 // Per-file size cap and total cap.
@@ -23,7 +24,7 @@ const MAX_TOTAL = 4 * 1024 * 1024;
 const KNOWN_PERMISSIONS = ['notifications', 'tabs', 'navigation', 'bookmarks', 'themes', 'clipboard', 'network', 'storage'];
 // Suspicious patterns we refuse to ship into the plugin tree (heuristic).
 const SUSPICIOUS = [
-  /\b(rm\s+-rf|shutil\.rmtree|os\.system|subprocess\.|Popen\s*\(|eval\s*\(|exec\s*\(|compile\s*\(|__import__\s*\(|base64\.b64decode)/i,
+  /\b(rm\s+-rf|shutil\.rmtree|os\.system|subprocess\.|Popen\s*\(|eval\s*\(|exec\s*\(|(?<!\.)compile\s*\(|__import__\s*\(|base64\.b64decode)/i,
 ];
 
 function validateSubmission(body) {
@@ -84,7 +85,24 @@ module.exports = async function handler(req, res) {
     const admin = getAdminClient();
     const ghToken = await getInstallationToken();
     const headBranch = `plugin-submissions/${pluginId}`;
-    const existingPR = await getPRForBranch(ghToken, headBranch).catch(() => null);
+
+    // Resolve the signed-in developer's profile id once and reuse it. Stop
+    // right away if there's no profile — don't touch GitHub state.
+    const devId = await profileIdOf(session, admin);
+    if (!devId) return res.status(401).json({ error: 'Profile not found. Please sign in again.' });
+
+    // Ownership check BEFORE we delete an existing submission branch or overwrite
+    // the plugin tree. If the plugin id is already tracked and owned by a
+    // different developer, refuse rather than clobber their work.
+    const { data: ownerWs } = await admin.from('plugin_workspaces')
+      .select('developer_id').eq('plugin_id', pluginId).maybeSingle();
+    if (ownerWs && ownerWs.developer_id !== devId) {
+      return res.status(403).json({ error: `Another developer owns "${pluginId}". You cannot overwrite their submission.` });
+    }
+
+    // Duplicate submission guard. A lookup failure throws here and aborts BEFORE
+    // the branch deletion below, so we never delete state we couldn't inspect.
+    const existingPR = await getPRForBranch(ghToken, headBranch);
     if (existingPR && (existingPR.state === 'open' || existingPR.state === 'pending')) {
       return res.status(409).json({ error: `A submission for "${pluginId}" is already open: ${existingPR.html_url}` });
     }
@@ -100,6 +118,22 @@ module.exports = async function handler(req, res) {
 
     // Build the file tree under src/plugins/<plugin-id>/.
     const commitFiles = files.map((f) => ({ path: `src/plugins/${pluginId}/${f.path}`, content: f.content }));
+
+    // Add/update the plugin in src/plugins/catalog.json so that once this PR is
+    // merged, the webhook can find the entry and mark the plugin published.
+    // The catalog is a JSON array of plugin entries keyed by `id`.
+    const catalog = await readCatalogAtRef(ghToken, baseBranch());
+    const catalogEntry = {
+      id: pluginId,
+      name: manifest.name || pluginId,
+      version: manifest.version || '0.1.0',
+      short_description: manifest.short_description || '',
+      entry: manifest.entry || 'main.py',
+      apis: Array.isArray(manifest.apis) ? manifest.apis : [],
+    };
+    const catIdx = catalog.findIndex((e) => e && e.id === pluginId);
+    if (catIdx >= 0) catalog[catIdx] = catalogEntry; else catalog.push(catalogEntry);
+    commitFiles.push({ path: 'src/plugins/catalog.json', content: JSON.stringify(catalog, null, 2) });
 
     // Commit onto the new branch.
     await createCommit(ghToken, headBranch, commitFiles,
@@ -127,31 +161,32 @@ module.exports = async function handler(req, res) {
     const pr = await createPR(ghToken, `Plugin: ${manifest.name || pluginId}`, headBranch, prBody);
 
     // Store PR metadata.
-    await admin.from('plugin_prs').upsert({
+    const prUpsert = await admin.from('plugin_prs').upsert({
       plugin_id: pluginId,
       pr_number: pr.number,
       pr_url: pr.html_url,
       head_branch: headBranch,
       state: pr.state,
-      developer_id: profileIdOf(session, admin),
+      developer_id: devId,
       created_at: new Date().toISOString(),
     }, { onConflict: 'plugin_id' });
+    if (prUpsert.error) return res.status(400).json({ error: prUpsert.error.message });
 
     // Ensure a workspace row exists so the dashboard's "My Plugins" lists it
     // even on a first submission (when the developer submitted without first
     // creating a draft via POST /api/plugins).
-    const devId = profileIdOf(session, admin);
-    await admin.from('plugin_workspaces').upsert({
+    const wsUpsert = await admin.from('plugin_workspaces').upsert({
       developer_id: devId,
       plugin_id: pluginId,
       name: manifest.name || pluginId,
       description: manifest.short_description || '',
       version: manifest.version || '0.1.0',
       permissions: Array.isArray(manifest.apis) ? manifest.apis : [],
-      entry: 'main.py',
+      entry: manifest.entry || 'main.py',
       branch: headBranch,
       status: 'pr_open',
     }, { onConflict: 'developer_id,plugin_id' });
+    if (wsUpsert.error) return res.status(400).json({ error: wsUpsert.error.message });
 
     return res.status(201).json({
       ok: true,
