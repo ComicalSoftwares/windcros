@@ -94,8 +94,9 @@ function createAppJWT(appId, privateKeyPem, ttlSeconds = 600) {
 
 // Exchange an app JWT for an installation access token (server-side only).
 async function getInstallationToken() {
-  const appId = env('GITHUB_APP_ID');
-  const installationId = env('GITHUB_APP_INSTALLATION_ID');
+  // Env values can pick up stray whitespace/newlines when pasted — trim them.
+  const appId = String(env('GITHUB_APP_ID') || '').trim();
+  const installationId = String(env('GITHUB_APP_INSTALLATION_ID') || '').trim();
   // The private key env var may arrive as a multiline PEM, a one-line PEM with
   // literal "\n" sequences, or base64. Normalize it before signing the JWT.
   const privateKey = normalizePrivateKey(env('GITHUB_APP_PRIVATE_KEY'));
@@ -104,13 +105,44 @@ async function getInstallationToken() {
     method: 'POST',
     headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.token) {
+    // A 404 usually means the configured installation id is wrong or the App
+    // isn't installed there. Surface which installations the App actually has
+    // so the operator can fix the env var — never the key or token.
+    if (res.status === 404) {
+      try {
+        const inst = await getAppInstallations(jwt);
+        const ids = Array.isArray(inst) ? inst.map((i) => i.id).sort((a, b) => a - b) : [];
+        const log = signatureSensitiveLog(`GitHub App installation ${JSON.stringify(installationId)} not found; available installation ids: [${ids.join(', ')}]`);
+        console.error(log);
+      } catch (e) {
+        console.error('Could not list GitHub App installations to diagnose the token 404: ' + (e && e.message));
+      }
+    }
     const err = new Error('Could not obtain GitHub App installation token: ' + (data.message || res.status));
     err.status = res.status;
     throw err;
   }
   return data.token;
+}
+
+// List the installations of the app (the JWT already authorizes this). Returns
+// an array of { id, account: { login } }. Used only to diagnose a 404.
+async function getAppInstallations(jwt) {
+  const res = await fetch(`${apiURL()}/app/installations?per_page=100`, {
+    headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+  });
+  if (!res.ok) throw new Error(`list installations ${res.status}`);
+  return res.json();
+}
+
+// Ensure diagnostics never accidentally include a key or token even if an error
+// message ends up embedding env content.
+function signatureSensitiveLog(message) {
+  return String(message || '')
+    .replace(/-----BEGIN[^-]*PRIVATE KEY-----/gi, '[REDACTED KEY]')
+    .replace(/(ghp_|gho_|ghu_)[A-Za-z0-9_]{6,}/g, '$1[REDACTED]');
 }
 
 // ---------------------------------------------------------------------------

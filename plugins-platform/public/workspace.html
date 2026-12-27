@@ -22,7 +22,6 @@
     .save-chip { display:inline-flex; align-items:center; gap:7px; font-size:12.5px; color:var(--muted); padding:6px 12px; border-radius:999px; border:1px solid var(--border); background:var(--surface); }
     .save-chip .sd { width:8px;height:8px;border-radius:50%; background:#64748b; transition:background .2s; }
     .save-chip.saved .sd { background:var(--green); box-shadow:0 0 8px rgba(52,211,153,.6); }
-    .save-chip unsaved .sd { background:var(--amber); }
     .save-chip.dirty .sd { background:var(--amber); }
 
     .ws-body { flex:1; display:grid; grid-template-columns: 270px 1fr; gap:16px; min-height:0; padding:16px 20px 20px; overflow:hidden; }
@@ -105,6 +104,17 @@
     .preview-card .perms { display:flex; flex-wrap:wrap; gap:6px; }
     .preview-card .perm { font-size:11px; color:#c7d2fe; background:var(--accent-soft); border:1px solid var(--border); padding:3px 9px; border-radius:999px; }
     .preview-card .perm-none { font-size:12px; color:var(--muted); }
+
+    /* always-reachable guide + store preview panel */
+    .ws-guide { max-height:min(520px, 46vh); display:flex; flex-direction:column; overflow:hidden; }
+    .ws-guide .ws-tabs { margin-bottom:10px; flex-shrink:0; }
+    .ws-guide-body { overflow:auto; padding-right:4px; }
+    .ws-guide-body h3 { font-family:var(--font-display); font-size:15px; margin:0 0 6px; }
+    .ws-guide-body h4 { font-family:var(--font-display); font-size:13.5px; margin:16px 0 6px; color:#cbd5e1; }
+    .ws-guide-body p { font-size:13.5px; color:#aeb6c8; margin:0 0 10px; }
+    .ws-guide-body pre { background:#0c0e19; border:1px solid var(--border); border-radius:10px; padding:12px 14px; overflow-x:auto; font-size:12px; line-height:1.6; margin:0 0 14px; }
+    .ws-guide-body code { font-family:ui-monospace,Menlo,monospace; font-size:12px; background:rgba(255,255,255,.06); padding:1px 5px; border-radius:5px; }
+    .ws-guide-body pre code { background:none; padding:0; }
 
     /* success panel overlay */
     .success-overlay { position:fixed; inset:0; z-index:300; background:rgba(11,13,19,.72); backdrop-filter:blur(6px); display:flex; align-items:center; justify-content:center; padding:24px; }
@@ -192,6 +202,7 @@
       <div class="big" style="color:var(--red)">!</div>
       <div id="load-error-msg">Could not load this workspace.</div>
       <div class="row" style="justify-content:center; margin-top:16px">
+        <button class="btn btn-ghost btn-sm" id="retry-btn" type="button">↻ Retry</button>
         <a class="btn btn-ghost btn-sm" href="developer.html">Back to dashboard</a>
       </div>
     </div>
@@ -298,6 +309,76 @@
 
             <div id="preview-panel" class="preview-card" hidden></div>
           </div>
+        </div>
+
+        <!-- Always-reachable docs + store preview panel -->
+        <div class="card ws-card ws-guide" id="ws-guide-panel">
+          <div class="ws-tabs">
+            <button type="button" class="active" data-gtab="guide">Guide · First extension</button>
+            <button type="button" data-gtab="preview">Store preview</button>
+          </div>
+          <div id="ws-guide-body" class="ws-guide-body">
+            <h3>Make your first extension</h3>
+            <p>A Windcros plugin is a small Python file plus a <code>manifest.json</code>. The sandbox lets it touch only the capabilities you declare there.</p>
+
+            <h4>1 · Declare your identity &amp; permissions</h4>
+            <p>In <code>manifest.json</code>, set a unique lowercase <code>id</code>, a human <code>name</code>, and the <code>apis</code> your code actually calls:</p>
+            <pre><code>{
+  "id": "hello-windcros",
+  "name": "Hello Windcros",
+  "version": "0.1.0",
+  "short_description": "A gentle first plugin",
+  "entry": "main.py",
+  "apis": ["notifications", "storage", "themes"]
+}</code></pre>
+
+            <h4>2 · Write <code>main.py</code></h4>
+            <p><code>windcros.on_ready()</code> is called once the plugin loads. Everything else is a plain function you build on top of:</p>
+            <pre><code>import windcros
+
+def on_setup():
+    windcros.log("hello-windcros ready")
+    windcros.notify("Hello, Windcros!",
+                    "Installed and running safely.")
+
+windcros.on_ready(on_setup)</code></pre>
+
+            <h4>3 · Read a setting</h4>
+            <pre><code>import windcros
+
+def remember():
+    seen = windcros.storage_get("first_run")
+    if not seen:
+        windcros.storage_set("first_run", True)
+        windcros.notify("First run", "Welcome!")
+
+windcros.on_ready(remember)</code></pre>
+
+            <h4>4 · React to the theme</h4>
+            <pre><code>import windcros
+
+def adapt():
+    theme = windcros.theme_get()          # { "dark": bool }
+    windcros.log("dark mode:", theme.get("dark"))
+    windcros.theme_set(accent="#2563eb")
+
+windcros.on_ready(adapt)</code></pre>
+
+            <h4>5 · Tabs &amp; navigation</h4>
+            <pre><code>import windcros
+
+def open_guide():
+    for tab in windcros.tabs_list():      # list open tabs
+        if "windcros" in (tab.get("title") or "").lower():
+            windcros.tabs_activate(tab["id"])
+            windcros.navigate("https://windcros.app")
+            return
+
+windcros.on_ready(open_guide)</code></pre>
+
+            <p class="hint" style="margin:0">Only these <code>windcros</code> methods exist in the sandbox: <code>on_ready</code>, <code>log</code>, <code>notify</code>, <code>tabs_list</code>, <code>tabs_activate</code>, <code>navigate</code>, <code>bookmarks_list</code>, <code>theme_get</code>, <code>theme_set</code>, <code>storage_get</code>, <code>storage_set</code>, <code>clipboard_read</code>, <code>clipboard_write</code>. Calling a method for an undeclared permission raises a safe error.</p>
+          </div>
+          <div id="ws-preview-body" class="preview-card" hidden></div>
         </div>
       </div>
     </div>

@@ -252,6 +252,10 @@ body.wc-notepad-open div.z-10:has(> div > div.wc-glass > textarea[placeholder^="
   overflow: hidden;
   animation: wc-store-in 180ms ease;
 }
+/* Hide the plugin store unless the body has the open class. This is the single
+   place that gates visibility, so closing (from the button, ×, Escape or an
+   outside click) always hides the panel — it would otherwise stay visible. */
+body:not(.wc-store-open) #wc-plugin-store { display: none; }
 @keyframes wc-store-in { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 .wc-store-head {

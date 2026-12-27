@@ -254,8 +254,8 @@ function renderActivity() {
     <div class="activity-item">
       <span class="dot" style="background:${ACTIVITY_DOT[e.action] || 'var(--muted)'}"></span>
       <div class="body">
-        <div class="t">${e.title}</div>
-        ${e.detail ? `<div class="d">${e.detail}</div>` : ''}
+        <div class="t">${esc(e.title)}</div>
+        ${e.detail ? `<div class="d">${esc(e.detail)}</div>` : ''}
       </div>
       <div class="when">${esc(e.when || '')}</div>
     </div>`).join('');
@@ -324,12 +324,14 @@ function getAuthResult() {
   const params = new URLSearchParams(window.location.search);
   const oauth = params.get('oauth');
   if (!oauth) return null;
+  // Capture the error detail BEFORE cleaning the URL, so init() can show it.
+  const errorText = params.get('error') || '';
   // Clean the URL so a refresh doesn't re-toast.
   const url = new URL(window.location.href);
   url.searchParams.delete('oauth');
   url.searchParams.delete('error');
   window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
-  return oauth;
+  return { result: oauth, error: errorText };
 }
 
 async function enter() {
@@ -353,8 +355,8 @@ function showGate() {
 async function init() {
   // OAuth redirect result -> toast, then authenticate.
   const oauthResult = getAuthResult();
-  if (oauthResult === 'ok') toast('Signed in with GitHub', 'success', 'Welcome');
-  else if (oauthResult === 'error') toast((new URLSearchParams(window.location.search).get('error')) || 'GitHub sign-in failed.', 'error', 'Sign-in');
+  if (oauthResult && oauthResult.result === 'ok') toast('Signed in with GitHub', 'success', 'Welcome');
+  else if (oauthResult && oauthResult.result === 'error') toast((oauthResult.error) || 'GitHub sign-in failed.', 'error', 'Sign-in');
 
   $('#signin-btn').addEventListener('click', () => P.auth.start());
 

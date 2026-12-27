@@ -38,7 +38,6 @@ const EXT_LANG = {
 
 // File tree icon-ish labels (single char glyphs, not emoji).
 const FOLDER_GLYPH = '+';
-const FILE_GLYPH = '.';
 
 // ---------------------------------------------------------------------------
 // State
@@ -206,7 +205,7 @@ function renderTree() {
         const name = lastSeg(path); // show only the name, keep full path for data-path/active/delete
         const active = path === state.activePath;
         parts.push(`<div class="file ${active ? 'active' : ''}" data-path="${esc(path)}" style="padding-left:${10 + depth * 16}px">
-          <span style="color:var(--muted);width:12px;text-align:center">${FILE_GLYPH}</span>
+          <span class="fi-ic" style="color:${fileTypeColor(path)}">${fileTypeIcon(path)}</span>
           <span class="grow2 nm">${esc(name)}</span>
           <span class="del" data-del="${esc(path)}" title="Delete file">x</span>
         </div>`);
@@ -222,6 +221,38 @@ function renderTree() {
   $('#file-count').textContent = state.files.size;
 }
 function lastSeg(p) { const i = p.lastIndexOf('/'); return i < 0 ? p : p.slice(i + 1); }
+
+/* Small per-type file icons (inline SVG, no assets) and their accent color. */
+function extOf(path) {
+  const name = lastSeg(path);
+  const i = name.lastIndexOf('.');
+  if (i < 0) return '';
+  return name.slice(i + 1).toLowerCase();
+}
+function fileTypeIcon(path) {
+  const e = extOf(path);
+  if (e === 'py') return '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 2c-3.2 0-5-.9-5-2 0-1.1 1.2-1 3.5-1.2L11 0v2.2h1V0c4.3.2 6 .9 6 2 0 .9-1.5 2-5 2-.9 0-2.4-.1-4-.3V6h-2V3.2C3.8 4 2 5 2 6c0 1.2 2.1 2 5 2.5V11H5V8.6C2.4 8.4 0 7.5 0 6c0-1.7 2.3-2.9 5.7-3.6C6.9 2.1 8 2 9 2.1 8.5 2 9 2 12 2Z"/></svg>';
+  if (e === 'json') return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1"/><path d="M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/></svg>';
+  if (e === 'md' || e === 'markdown') return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M6 14V9l2.2 2.4L10.4 9v5"/><path d="M16 9v5M16 12h2.2c.7 0 1-.4 1-.9 0-.6-.4-1-1-1H16l2-1.1"/></svg>';
+  if (e === 'png' || e === 'jpg' || e === 'jpeg' || e === 'gif' || e === 'svg') return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
+  if (e === 'html') return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l2 16 6 3 6-3 2-16z"/><path d="M9 9l-1.5 3 1.5 3M15 9l1.5 3-1.5 3"/></svg>';
+  if (e === 'css' || e === 'scss') return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l1.5 15L12 20l5.5-2L19 3z"/><path d="M9 9.5h6M9.5 13.5h5"/></svg>';
+  if (e === 'js' || e === 'mjs' || e === 'ts') return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 9H7.5a1.5 1.5 0 0 0 0 3H10a1.5 1.5 0 0 1 0 3H8"/><path d="M13 9h1.5M13.8 9v6M15.5 12H16"/></svg>';
+  return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v4h4"/></svg>';
+}
+function fileTypeColor(path) {
+  const e = extOf(path);
+  switch (e) {
+    case 'py': return '#4ec9b0';       // python teal
+    case 'json': return '#f0c674';     // json amber
+    case 'md': case 'markdown': return '#81a1f5';
+    case 'png': case 'jpg': case 'jpeg': case 'gif': case 'svg': return '#b39dfb';
+    case 'html': return '#ff7b72';
+    case 'css': case 'scss': return '#79b8ff';
+    case 'js': case 'mjs': case 'ts': return '#e3b341';
+    default: return 'var(--muted)';
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Monaco editor (with plain-textarea fallback)
@@ -543,11 +574,10 @@ function renderValidation() {
 // ---------------------------------------------------------------------------
 // Store preview card
 // ---------------------------------------------------------------------------
-function renderPreview() {
-  const wrap = $('#preview-panel');
+function previewCardHTML() {
   const m = readManifest(state.files.get('manifest.json'), state.pluginId);
   const perms = (m.apis || []).filter((a) => PERMISSIONS.includes(a));
-  wrap.innerHTML = `
+  return `
     <div class="row" style="justify-content:space-between;align-items:center">
       <h4 style="font-size:15px">Store preview</h4>
       <span class="muted small">how the catalog will present it</span>
@@ -561,6 +591,13 @@ function renderPreview() {
       ? perms.map((p) => `<span class="perm">${esc(p)}</span>`).join('')
       : '<span class="perm-none">no permissions declared</span>'}
     </div>`;
+}
+
+function renderPreview() {
+  const wrap = $('#preview-panel');
+  if (wrap) wrap.innerHTML = previewCardHTML();
+  const always = $('#ws-preview-body');
+  if (always) always.innerHTML = previewCardHTML();
 }
 
 // ---------------------------------------------------------------------------
@@ -798,27 +835,19 @@ function showGate(msg) {
   if (msg) { const el = $('#gate-error'); el.textContent = msg; el.hidden = false; }
 }
 
-async function boot() {
-  $('#signin-btn').addEventListener('click', () => P.auth.start());
-  $('#submit-btn').addEventListener('click', submitPR);
-  $('#new-file-btn').addEventListener('click', addFile);
-  $('#new-dir-btn').addEventListener('click', addFolder);
-  $('#upload-btn').addEventListener('click', () => $('#asset-input').click());
-  $('#asset-input').addEventListener('change', (e) => { uploadAssets(e.target.files); e.target.value = ''; });
-  $('#rename-btn').addEventListener('click', () => state.activePath && renameFile(state.activePath));
-  $('#delete-btn').addEventListener('click', () => state.activePath && deleteFile(state.activePath));
-  $('#file-tree').addEventListener('click', (e) => {
-    const del = e.target.closest('[data-del]');
-    if (del) { e.stopPropagation(); deleteFile(del.dataset.del); return; }
-    const file = e.target.closest('.file');
-    if (file) { openFile(file.dataset.path); return; }
-  });
-  wireManifestForm();
+/* Show a friendly error instead of a blank screen, with a Retry that re-runs
+ * the whole load. */
+function showLoadError(message) {
+  const app = $('#app');
+  app.hidden = false;
+  $('#gate').hidden = true;
+  $('#initial-loading').hidden = true;
+  $('#ws-body').hidden = true;
+  $('#load-error').hidden = false;
+  if (message) $('#load-error-msg').textContent = message;
+}
 
-  const me = await P.auth.me();
-  const data = me.data || {};
-  if (!data.authenticated) { showGate(); return; }
-
+async function loadWorkspace() {
   state.pluginId = parseId();
   if (!state.pluginId) {
     showGate('No plugin selected. Open this workspace from the dashboard.');
@@ -854,6 +883,7 @@ async function boot() {
 
   $('#gate').hidden = true;
   $('#app').hidden = false;
+  $('#load-error').hidden = true;
   $('#initial-loading').hidden = true;
   $('#ws-body').hidden = false;
   $('#ws-id').textContent = state.pluginId;
@@ -863,6 +893,73 @@ async function boot() {
   // open a sensible default file, then bring up the editor
   state.activePath = state.files.has('main.py') ? 'main.py' : (state.files.has('manifest.json') ? 'manifest.json' : Array.from(state.files.keys())[0]);
   initEditor();
+}
+
+let wired = false;
+
+function wireEvents() {
+  if (wired) return; // Retry re-runs the load; only wire listeners once.
+  wired = true;
+  $('#signin-btn').addEventListener('click', () => P.auth.start());
+  $('#retry-btn').addEventListener('click', () => { $('#app').hidden = false; $('#load-error').hidden = true; $('#initial-loading').hidden = false; $('#ws-body').hidden = true; loadWorkspaceSafely(); });
+  $('#submit-btn').addEventListener('click', submitPR);
+  $('#new-file-btn').addEventListener('click', addFile);
+  $('#new-dir-btn').addEventListener('click', addFolder);
+  $('#upload-btn').addEventListener('click', () => $('#asset-input').click());
+  $('#asset-input').addEventListener('change', (e) => { uploadAssets(e.target.files); e.target.value = ''; });
+  $('#rename-btn').addEventListener('click', () => state.activePath && renameFile(state.activePath));
+  $('#delete-btn').addEventListener('click', () => state.activePath && deleteFile(state.activePath));
+  $('#file-tree').addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del]');
+    if (del) { e.stopPropagation(); deleteFile(del.dataset.del); return; }
+    const file = e.target.closest('.file');
+    if (file) { openFile(file.dataset.path); return; }
+  });
+  wireManifestForm();
+  wireGuidePanel();
+}
+
+/* The always-visible "Guide · First extension" / "Store preview" panel. */
+function wireGuidePanel() {
+  const panel = $('#ws-guide-panel');
+  if (!panel) return;
+  const show = (which) => {
+    $('#ws-guide-body').hidden = which !== 'guide';
+    const previewBody = $('#ws-preview-body');
+    previewBody.hidden = which !== 'preview';
+    if (which === 'preview') renderPreview();
+  };
+  panel.querySelectorAll('[data-gtab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      panel.querySelectorAll('[data-gtab]').forEach((b) => b.classList.toggle('active', b === btn));
+      show(btn.dataset.gtab);
+    });
+  });
+}
+
+async function loadWorkspaceSafely() {
+  try {
+    const me = await P.auth.me();
+    const data = me.data || {};
+    if (!data.authenticated) { showGate(); return; }
+    await loadWorkspace();
+  } catch (err) {
+    console.error('Workspace load failed:', err);
+    showLoadError((err && err.message) || 'Could not load this workspace.');
+  }
+}
+
+async function boot() {
+  wireEvents();
+
+  // While loading, show the app shell with a spinner (not a blank screen).
+  $('#gate').hidden = true;
+  $('#app').hidden = false;
+  $('#load-error').hidden = true;
+  $('#initial-loading').hidden = false;
+  $('#ws-body').hidden = true;
+
+  await loadWorkspaceSafely();
 }
 
 boot();

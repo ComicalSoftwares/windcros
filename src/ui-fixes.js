@@ -141,19 +141,35 @@
   pluginsFab.hidden = true;
   pluginsFab.setAttribute('aria-expanded', 'false');
   pluginsFab.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg><span>Plugins</span>';
-  pluginsFab.addEventListener('click', () => { document.body.classList.toggle('wc-store-open'); renderStore(); });
+  pluginsFab.addEventListener('click', () => {
+  // First click opens; a second click closes. renderStore() re-adds the open
+  // class unconditionally, so we must branch before calling it or the panel
+  // would reopen right after we toggle it closed.
+  if (document.body.classList.contains('wc-store-open')) {
+    closeStore();
+    return;
+  }
+  document.body.classList.add('wc-store-open');
+  pluginsFab.setAttribute('aria-expanded', 'true');
+  renderStore();
+});
   document.body.appendChild(pluginsFab);
+
+  const closeStore = () => {
+    document.body.classList.remove('wc-store-open');
+    pluginsFab.setAttribute('aria-expanded', 'false');
+  };
 
   document.addEventListener('mousedown', (event) => {
     if (!document.body.classList.contains('wc-store-open')) return;
     const panel = document.getElementById('wc-plugin-store');
     if (panel && !panel.contains(event.target) && event.target !== pluginsFab) {
-      document.body.classList.remove('wc-store-open');
+      closeStore();
     }
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && document.body.classList.contains('wc-store-open')) {
-      document.body.classList.remove('wc-store-open');
+      closeStore();
     }
   });
 
@@ -204,7 +220,7 @@
         <div class="wc-store-body"><div class="wc-store-loading">Loading…</div></div>
       `;
       document.body.appendChild(panel);
-      panel.querySelector('.wc-store-close').addEventListener('click', () => document.body.classList.remove('wc-store-open'));
+      panel.querySelector('.wc-store-close').addEventListener('click', () => closeStore());
       panel.querySelectorAll('.wc-store-tabs button').forEach((btn) =>
         btn.addEventListener('click', () => {
           storeView = btn.dataset.view;
