@@ -1,0 +1,5 @@
+/* Windcros — shared design tokens used by the ui-fixes patches. */
+:root {
+  --font-display: "Trebuchet MS", "Avenir Next", "Segoe UI", sans-serif;
+  --font-sans: "Avenir Next", "Trebuchet MS", "Segoe UI", sans-serif;
+}

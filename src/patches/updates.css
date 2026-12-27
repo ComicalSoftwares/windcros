@@ -1,0 +1,87 @@
+/* Windcros — background auto-update notice (injected by patches/updates.js). */
+#wc-update-toast {
+  position: fixed;
+  z-index: 10000;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 16px;
+  color: var(--wc-ink, #151821);
+  background: var(--wc-surface, #fff);
+  border: 1px solid var(--wc-border-color, rgba(125, 140, 165, 0.35));
+  border-radius: 16px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.24);
+  animation: wc-update-toast-in 180ms ease-out;
+}
+
+#wc-update-toast strong {
+  display: block;
+  font-size: 13px;
+}
+
+#wc-update-toast p {
+  margin-top: 4px;
+  color: var(--wc-muted, #687386);
+  font-size: 12px;
+}
+
+.wc-update-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.wc-update-toast-actions a {
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.wc-update-toast-actions a:hover {
+  text-decoration: underline;
+}
+
+.wc-update-toast-actions button {
+  padding: 0 2px;
+  color: var(--wc-muted, #687386);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wc-update-toast-actions .wc-update-primary {
+  padding: 6px 12px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  background: #2563eb;
+  border-radius: 8px;
+  border: none;
+}
+
+.wc-update-toast-actions .wc-update-primary:hover {
+  background: #1d4ed8;
+}
+
+.wc-update-toast-actions .wc-update-primary:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+@keyframes wc-update-toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #wc-update-toast {
+    animation: none;
+  }
+}

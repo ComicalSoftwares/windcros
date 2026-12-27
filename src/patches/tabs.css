@@ -1,0 +1,33 @@
+/* Windcros — tab bar styling.
+ *
+ * Reveals each tab's close/mute buttons on hover/focus instead of showing them
+ * always, and keeps the tab layout from shifting on state changes.
+ */
+.wc-tab-in {
+  transition: none !important;
+}
+
+.wc-tab-in > span:first-child {
+  transform: none !important;
+  transition: none !important;
+}
+
+.wc-tab-in > div > button {
+  display: inline-flex !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+.wc-tab-in:hover > div > button,
+.wc-tab-in:focus-within > div > button,
+.wc-tab-in > div > button[title="Unmute tab"] {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+.wc-tab-in button > svg {
+  pointer-events: none;
+}
