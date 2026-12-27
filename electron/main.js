@@ -566,9 +566,16 @@ async function downloadAndInstallUpdate(url) {
 
 // --------------------------- background auto-update --------------------------
 // Checks the GitHub repo on startup, downloads the new installer and its
-// changes.txt in the background, shows a "Windcros was updated" popup and
-// installs silently — no user action needed.
+// changes.txt in the background, then installs silently on Windows. macOS and
+// Linux show a manual-download notice instead of force-restarting the app.
 const UPDATE_REPO = 'Samiyyan/windcros';
+
+// Disable background auto-update when running in CI / test builds (GitHub
+// Actions sets CI=true) or when a deploy sets WINDCROS_DISABLE_AUTOUPDATE.
+function autoUpdateEnabled() {
+  return !process.env.CI && process.env.WINDCROS_DISABLE_AUTOUPDATE !== '1'
+    && process.env.WINDCROS_DISABLE_AUTOUPDATE !== 'true';
+}
 
 function isNewerVersionMain(latest, current) {
   const parse = (version) => {
@@ -610,24 +617,87 @@ function fetchBuffer(url, onChunk) {
   });
 }
 
-function runInstallerSilently(filePath) {
-  if (process.platform === 'win32') {
-    // NSIS silent install. The app must exit first, so hand the install to a
-    // detached helper that waits for us to die, then runs the installer.
-    try {
-      const bat = path.join(app.getPath('temp'), 'windcros-update.bat');
-      fs.writeFileSync(bat, `@echo off\r\ntimeout /t 3 /nobreak >nul\r\n"${filePath}" /S\r\n`);
-      spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-    } catch {
-      shell.openPath(filePath);
-    }
-  } else {
-    shell.openPath(filePath);
+// Download a release asset fully to `tempPath`, verify the byte count matches
+// the GitHub release's declared `expectedSize`, then atomically move it into
+// `destination`. We never write the final path until the download is complete
+// and verified, so a partial or corrupt file can't be mistaken for the update.
+async function downloadAssetVerified(url, destination, expectedSize, onProgress) {
+  const tempPath = destination + '.part';
+  await fs.promises.rm(tempPath, { force: true });
+  await new Promise((resolve, reject) => {
+    const request = net.request(url);
+    request.setHeader('Accept', 'application/octet-stream');
+    const stream = fs.createWriteStream(tempPath);
+    let received = 0;
+
+    request.on('response', (response) => {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        reject(new Error(`Download failed with HTTP ${response.statusCode}.`));
+        return;
+      }
+      response.on('data', (chunk) => {
+        received += chunk.length;
+        if (onProgress) onProgress(received, Number(expectedSize) || 0);
+      });
+      response.on('error', reject);
+      response.on('end', () => { stream.end(); resolve(); });
+    });
+    request.on('error', reject);
+    request.end();
+  });
+
+  // Confirm the whole file arrived and is the size the release declared.
+  const written = (await fs.promises.stat(tempPath)).size;
+  if (expectedSize && written !== Number(expectedSize)) {
+    await fs.promises.rm(tempPath, { force: true }).catch(() => {});
+    throw new Error(`Downloaded update is incomplete (expected ${expectedSize} bytes, got ${written}).`);
+  }
+  await fs.promises.rename(tempPath, destination);
+  return destination;
+}
+
+// Windows-only: silently install. Run a detached PowerShell helper that
+// waits for THIS process to actually exit (no fixed `timeout`), then launches
+// the NSIS installer with silent `/S` and `--force-run` so the new version
+// starts. Failures are logged to <userData>/update-installer.log.
+function runInstallerSilently(filePath, version) {
+  void version; // informational; kept on the signature for future logging
+  const pid = process.pid;
+  const tempDir = app.getPath('temp');
+  const logFile = path.join(app.getPath('userData'), 'update-installer.log');
+  const psPath = path.join(tempDir, 'windcros-update-run.ps1');
+  const stamp = new Date().toISOString();
+  // PowerShell 5.1+ supports Wait-Process; run the installer, capture the exit
+  // code, and append a line to the log so failures are visible post-mortem.
+  const script = `
+
+$ErrorActionPreference = 'Continue'
+$now = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+function Log([string]$msg) { Add-Content -Path ${logFile} -Value "${stamp}  $msg" }
+Log "waiting for pid ${pid}"
+try { Wait-Process -Id ${pid} -ErrorAction Stop } catch { Log "parent already exited" }
+try {
+  $p = Start-Process -FilePath "${filePath}" -ArgumentList '/S','--force-run' -Wait -PassThru
+  Log ("installer exit code: " + $p.ExitCode)
+} catch {
+  Log ("installer failed: " + $_.Exception.Message)
+  exit 1
+}
+`;
+  try {
+    fs.writeFileSync(psPath, script);
+    spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psPath], {
+      detached: true, stdio: 'ignore', windowsHide: true,
+    }).unref();
+  } catch (err) {
+    console.error('[windcros-update] failed to launch update helper:', err);
+    try { shell.openPath(filePath); } catch { /* nothing else to do */ }
   }
 }
 
 let backgroundUpdateRunning = false;
 async function runBackgroundUpdate() {
+  if (!autoUpdateEnabled()) return;
   if (backgroundUpdateRunning) return;
   backgroundUpdateRunning = true;
   try {
@@ -637,17 +707,6 @@ async function runBackgroundUpdate() {
     if (!latest || !isNewerVersionMain(latest, app.getVersion())) return;
     const asset = pickUpdateAssetMain(release);
     if (!asset || !asset.browser_download_url) return;
-
-    sendUpdateProgress({ state: 'auto-downloading', version: latest, received: 0, total: 0 });
-    const destination = path.join(app.getPath('temp'), path.basename(new URL(asset.browser_download_url).pathname));
-    await fs.promises.rm(destination, { force: true });
-    let received = 0;
-    const total = Number(asset.size) || 0;
-    await fetchBuffer(asset.browser_download_url, (chunk) => {
-      received += chunk.length;
-      sendUpdateProgress({ state: 'auto-downloading', version: latest, received, total });
-      fs.promises.appendFile(destination, chunk).catch(() => {});
-    });
 
     // The release ships a txt file listing every file change; grab it for the popup.
     let notes = '';
@@ -660,12 +719,31 @@ async function runBackgroundUpdate() {
     } catch { /* changelog is optional */ }
     if (!notes && typeof release.body === 'string') notes = release.body;
 
-    // Popup first, give it a moment, then install in the background.
-    sendUpdateProgress({ state: 'auto-updated', version: latest, notes: notes.slice(0, 400) });
-    setTimeout(() => {
-      try { runInstallerSilently(destination); } catch { /* ignore */ }
-      setTimeout(() => app.quit(), 4000);
-    }, 6000);
+    if (process.platform === 'win32') {
+      // Windows: download fully, verify the size, then install silently and
+      // restart. The popup says "installing" (not "updated") until the new
+      // version launches.
+      sendUpdateProgress({ state: 'auto-downloading', version: latest, received: 0, total: asset.size || 0 });
+      const destination = path.join(app.getPath('temp'), path.basename(new URL(asset.browser_download_url).pathname));
+      await downloadAssetVerified(asset.browser_download_url, destination, asset.size, (received, total) => {
+        sendUpdateProgress({ state: 'auto-downloading', version: latest, received, total });
+      });
+
+      sendUpdateProgress({ state: 'auto-installing', version: latest, notes: notes.slice(0, 400) });
+      // Give the popup a moment to render, then hand the install to the
+      // detached helper and quit so the installer can replace this build.
+      setTimeout(() => {
+        runInstallerSilently(destination, latest);
+        setTimeout(() => app.quit(), 2000);
+      }, 5000);
+    } else {
+      // macOS / Linux: never force-restart or silently install. Show a manual
+      // download notice and open the release page so the user can grab the
+      // correct package themselves.
+      sendUpdateProgress({ state: 'update-available', version: latest, url: release.html_url || '', notes: notes.slice(0, 400) });
+      const releaseUrl = release.html_url || `https://github.com/${UPDATE_REPO}/releases/latest`;
+      setTimeout(() => { shell.openExternal(releaseUrl).catch(() => {}); }, 2500);
+    }
   } catch { /* offline or API hiccup — try again on the next interval */ }
   finally {
     backgroundUpdateRunning = false;
