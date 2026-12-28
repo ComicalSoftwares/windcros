@@ -1,26 +1,6 @@
-# Windcros Tasks — 29/12/2026 (tomorrow)
+# Windcros Tasks — 28/12/2026
 
-Release day for v9.5.0 ("The Honesty Update"). The tag is already pushed — CI builds the installers; the announcement goes out today's-done + tomorrow.
-
-- [ ] **1. APK builds (promised in the announcement — must be real before posting)**
-  - [ ] Add an Android APK build to the release pipeline (Electron doesn't run on Android — needs a separate mobile packaging approach, e.g. Capacitor/Tauri-mobile or a WebView wrapper).
-  - [ ] Verify the APK artifact appears on the GitHub Release alongside the Win/mac/Linux installers.
-
-- [ ] **2. Release day checks**
-  - [ ] Confirm the v9.5.0 Release CI finished green (installers attached to the GitHub Release).
-  - [ ] Post the "Honesty Update" announcement in Discord (text is ready — bold title, no emoji, dated December 29).
-  - [ ] Update the landing page / README download section to mention the APK.
-
-- [ ] **3. Manual sign-in verification (still unverified by design)**
-  - [ ] Google: try sign-in popup → friendly blocked screen → "Open in system browser" → confirm nothing changes inside Windcros.
-  - [ ] GitHub: login in a tab + "Sign in with GitHub" popup sharing the session; cancel path too.
-  - [ ] Discord RPC: visit github.com/login → presence must show "Signing in", never the URL/title.
-
----
-
-# Windcros Tasks — 28/12/2026 — DONE, update shipped
-
-Everything below shipped in the v9.5.0 release commit (1ff1794, tag pushed, CI release triggered). Today's update is done.
+Post-8.9.0 hardening — close the gaps from today's rating review and prep the next release.
 
 - [x] **1. Test Suite (highest value — today's review flagged it as the top gap)**
   - [x] Add unit tests for the security-critical functions: HTTPS-upgrade / http-fallback state machine, permission session-decision logic, auto-update URL validation, lookalike/homograph check.
