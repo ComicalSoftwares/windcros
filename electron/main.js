@@ -1535,6 +1535,16 @@ app.on('web-contents-created', (_event, contents) => {
   // DevTools keyboard shortcuts (F12 / Ctrl+Shift+I / Ctrl+Shift+J) on every page and the shell.
   setupDevToolsShortcuts(contents);
   if (contents.getType() === 'webview') {
+    let lastRendererRecovery = 0;
+    contents.on('render-process-gone', (_event, details) => {
+      if (details.reason === 'clean-exit' || contents.isDestroyed()) return;
+      const now = Date.now();
+      if (now - lastRendererRecovery < 15000) return;
+      lastRendererRecovery = now;
+      setTimeout(() => {
+        if (!contents.isDestroyed()) contents.reload();
+      }, 500);
+    });
     // F5 / Ctrl+R refresh the focused tab with exactly one reload (page focus).
     setupWebviewReloadShortcuts(contents);
     // Ctrl+H / Ctrl+J open History / Downloads (page focus).
