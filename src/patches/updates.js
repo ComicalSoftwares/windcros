@@ -34,16 +34,56 @@
     actions.append(dismiss);
 
     if (state.state === 'update-available') {
-      // macOS / Linux: manual download notice — never force a restart.
+      // An update is ready. Windows: show an "Update" button + an "auto update
+      // from next time" checkbox, and install in the background on click.
+      // macOS / Linux: a manual download notice — never force a restart.
+      const isWin = !state.platform || state.platform === 'win32';
       title.textContent = `Windcros update available${state.version ? ` · v${state.version}` : ''}`;
-      message.textContent = 'A new version is ready. Download it manually from the release page. Windcros won\u2019t restart on its own.';
-      const download = document.createElement('a');
-      download.className = 'wc-update-primary';
-      download.href = state.url || 'https://github.com/Samiyyan/windcros/releases/latest';
-      download.target = '_blank';
-      download.rel = 'noopener';
-      download.textContent = 'Download';
-      actions.prepend(download);
+      message.textContent = isWin
+        ? 'A new version is ready. Click Update to install it in the background.'
+        : 'A new version is ready. Download it manually from the release page. Windcros won\u2019t restart on its own.';
+
+      if (isWin) {
+        const label = document.createElement('label');
+        label.className = 'wc-update-auto';
+        label.style.display = 'flex';
+        label.style.alignItems = 'center';
+        label.style.gap = '6px';
+        label.style.marginTop = '6px';
+        label.style.fontSize = '12px';
+        label.style.color = 'var(--wc-muted, #687386)';
+        label.style.cursor = 'pointer';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.id = 'wc-update-auto-next';
+        cb.checked = !!state.autoEnabledNow;
+        cb.style.cursor = 'pointer';
+        const span = document.createElement('span');
+        span.textContent = 'Auto update from next time';
+        label.append(cb, span);
+        copy.append(label);
+
+        const update = document.createElement('button');
+        update.type = 'button';
+        update.className = 'wc-update-primary';
+        update.textContent = 'Update';
+        update.addEventListener('click', () => {
+          update.disabled = true;
+          update.textContent = 'Installing…';
+          const auto = cb.checked;
+          if (desktop.updateChoice) desktop.updateChoice(auto);
+          else if (state.url) window.open(state.url, '_blank');
+        });
+        actions.prepend(update);
+      } else {
+        const download = document.createElement('a');
+        download.className = 'wc-update-primary';
+        download.href = state.url || 'https://github.com/Samiyyan/windcros/releases/latest';
+        download.target = '_blank';
+        download.rel = 'noopener';
+        download.textContent = 'Download';
+        actions.prepend(download);
+      }
     } else {
       // Windows: the update is being installed in the background ("installing",
       // not "updated") — the new version hasn't launched yet.

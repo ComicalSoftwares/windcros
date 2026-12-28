@@ -14,15 +14,20 @@ body.wc-notepad-open::after {
   inset: 0;
   z-index: 60;
   background: rgba(8, 10, 18, 0.45);
+  /* Never intercept clicks: even if the backdrop paints above the floating card
+     (stacking-context quirks), clicks must pass through to the notepad's textarea
+     so the user can click and type in it. The panel is closed via the button /
+     Escape instead of clicking a backdrop. */
+  pointer-events: none;
 }
 
 body.wc-notepad-open div.z-10:has(> div > div.wc-glass > textarea[placeholder^="Write notes"]) {
   display: block !important;
-  position: fixed;
+  position: fixed !important;
   left: 50%;
   bottom: 24px;
   transform: translateX(-50%);
-  z-index: 70;
+  z-index: 70 !important;
   width: min(720px, calc(100vw - 40px));
   max-width: none;
   margin: 0;
@@ -50,10 +55,26 @@ body.wc-notepad-open div.z-10:has(> div > div.wc-glass > textarea[placeholder^="
   border-radius: 999px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
   cursor: pointer;
+  transition: bottom 180ms ease, background-color 140ms ease, transform 140ms ease;
 }
 
 #wc-notepad-fab:hover {
   background: #1d4ed8;
+}
+
+#wc-notepad-fab:active {
+  transform: scale(0.97);
+}
+
+#wc-notepad-fab:focus-visible {
+  outline: 2px solid var(--accent, #6366f1);
+  outline-offset: 2px;
+}
+
+/* Keep the FAB out from under the update toast when one is showing (both are
+   pinned to the bottom-right corner). */
+body:has(#wc-update-toast) #wc-notepad-fab {
+  bottom: 130px;
 }
 
 #wc-notepad-fab[hidden] {

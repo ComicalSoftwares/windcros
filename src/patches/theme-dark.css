@@ -1,0 +1,38 @@
+/* Windcros — darker + flatter theme (CSS-only revamp).
+ *
+ * Overrides the compiled UI's design tokens to push the existing dark theme
+ * darker, flatter and simpler: near-black surfaces, thinner/dimmer borders, and
+ * reduced shadow + rounding so elements read as quiet, minimal planes rather
+ * than heavy cards. Pure :root overrides ride on the tokens the bundle already
+ * consumes, so this can't break layout — it only recolors/reskins.
+ */
+:root,
+.dark {
+  /* Backgrounds — deeper, calmer blacks. */
+  --wc-canvas: #07090d;
+  --wc-chrome: #0a0d12;
+  --wc-surface: #0d1117;
+  --wc-surface-2: #131922;
+  --wc-glass: #10141bd9;
+  --wc-glass-2: #0a0d12d6;
+
+  /* Tints — dimmer borders, muted text stays readable but quiet. */
+  --wc-border: #1b2230;
+  --wc-muted: #7d8aa0;
+  --wc-ink: #e9edf5;
+
+  /* Flatness — nearly dissolve the elevation shadows. */
+  --wc-shadow-hard: #00000033;
+}
+
+/* Flatten any component-specific heavy rounding so cards read as simple planes.
+   These target the bundle's rounded-* utility classes; keeping a small radius,
+   not zero, so it stays minimal without looking broken. */
+.rounded-2xl { border-radius: 12px !important; }
+.rounded-3xl { border-radius: 14px !important; }
+.rounded-xl  { border-radius: 10px !important; }
+.rounded-lg  { border-radius: 8px  !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation-duration: 0.01ms !important; }
+}

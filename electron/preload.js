@@ -18,8 +18,10 @@ contextBridge.exposeInMainWorld('windcrosDesktop', {
   updateDiscordRpc: (enabled, payload) => ipcRenderer.invoke('windcros:discord-rpc', !!enabled, payload),
   getAppVersion: () => ipcRenderer.invoke('windcros:app-version'),
   downloadUpdate: (url) => ipcRenderer.invoke('windcros:download-update', url),
+  updateChoice: (auto) => ipcRenderer.send('windcros:update-choice', { auto: !!auto }),
   syncPermissions: (defaults, sites) => ipcRenderer.send('windcros:sync-permissions', defaults, sites),
   onDownloadEvent: (callback) => subscribe('windcros:download', callback),
+  controlDownload: (id, action) => ipcRenderer.send('windcros:download-control', { id, action }),
   onOpenUrl: (callback) => subscribe('windcros:open-url', callback),
   onUpdateProgress: (callback) => subscribe('windcros:update-progress', callback),
 });

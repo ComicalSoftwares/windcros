@@ -1,0 +1,6 @@
+{
+  "_comment": "Windcros local Safe-Browsing-style blocklist. Each entry is a bare lowercase hostname (no scheme/path); a listed registration also blocks its subdomains. The list ships empty so there are no false positives by default. Populate it from a trusted feed (PhishTank, OpenPhish) or manual curation — every host here is silently blocked for all users, so only add entries you can verify.",
+  "version": 1,
+  "updated": "2026-12-28",
+  "domains": []
+}

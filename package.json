@@ -1,7 +1,7 @@
 {
   "name": "windcros",
   "productName": "Windcros",
-  "version": "8.9.0",
+  "version": "9.5.0",
   "description": "Windcros is a fast, open-source browser with split-screen tabs, live Discord Rich Presence, and deep customization.",
   "main": "electron/main.js",
   "author": {
@@ -24,6 +24,8 @@
   "scripts": {
     "start": "electron .",
     "lint": "node scripts/check.js",
+    "test": "node test/security.test.js",
+    "smoke": "node scripts/capture-smoke.js",
     "dist": "electron-builder --publish never",
     "dist:dir": "electron-builder --dir --publish never",
     "dist:win": "electron-builder --win --publish never",

@@ -9,9 +9,11 @@
  *   patches/downloads.css  — download progress bars
  *   patches/notepad.css    — floating Notepad button + panel
  *   patches/updates.css    — background auto-update toast
+ *   patches/theme-dark.css — darker + flatter overall theme
  */
 @import "patches/base.css";
 @import "patches/tabs.css";
 @import "patches/downloads.css";
 @import "patches/notepad.css";
 @import "patches/updates.css";
+@import "patches/theme-dark.css";

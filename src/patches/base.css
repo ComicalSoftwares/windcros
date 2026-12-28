@@ -3,3 +3,14 @@
   --font-display: "Trebuchet MS", "Avenir Next", "Segoe UI", sans-serif;
   --font-sans: "Avenir Next", "Trebuchet MS", "Segoe UI", sans-serif;
 }
+
+/* Guarantee a visible keyboard-focus indicator on interactive elements.
+   The compiled UI uses Tailwind's `focus:outline-none` on several buttons,
+   which can leave keyboard users with no idea what is focused. This restores a
+   clear, consistent ring whenever focus is reached via keyboard, without
+   affecting mouse clicks. */
+:where(a, button, input, select, textarea, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent, #6366f1);
+  outline-offset: 2px;
+  border-radius: 4px;
+}

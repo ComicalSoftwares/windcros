@@ -4,6 +4,24 @@ const { app, BrowserWindow, ipcMain, session, protocol, dialog, shell, Menu, cli
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const {
+  hasConfusables,
+  isSuspiciousHost,
+  isAllowedUpdateUrl,
+  permissionKeys,
+  evaluatePermission,
+  shouldUpgradeHttp,
+  shouldFallBackAfterTlsError,
+  sanitizePermissionState,
+  isAppProtocolUrl,
+  isBlockedHost,
+  isValidBlocklistEntry,
+  isGoogleSignInUrl,
+  isHttpsUrl,
+  isAuthPopupRequest,
+  sanitizeRpcActivity,
+  isValidRpcAppId,
+} = require('./security-core');
 
 // ---------------------------------------------------------------------------
 // Windcros desktop shell
@@ -24,21 +42,23 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-}
-
-// Lets sites autoplay when the user's "Media Autoplay" setting is Allow (the default).
-app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-
-// Screenshot captures run against a throwaway profile so store listings show a
-// clean first-run UI and the real profile is never touched.
+// Screenshot captures / regression runs use a throwaway profile AND a throwaway
+// single-instance key, so WINDCROS_CAPTURE can run alongside a real Windcros
+// window without the "already running" lock quitting it immediately. Must be set
+// before requestSingleInstanceLock() below (that's what keys the lock on).
 if (process.env.WINDCROS_CAPTURE) {
   app.setPath('userData', path.join(app.getPath('temp'), 'windcros-capture-profile'));
   // The capture window sits off-screen; keep rendering at full rate anyway.
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
 }
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+// Lets sites autoplay when the user's "Media Autoplay" setting is Allow (the default).
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 let mainWindow = null;
 let permissionDefaults = { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'ask', clipboard: 'ask', autoplay: 'allow' };
@@ -72,7 +92,15 @@ function registerAppProtocol() {
       const file = path.normalize(path.join(SRC_DIR, rel));
       if (!file.startsWith(SRC_DIR)) return new Response('Forbidden', { status: 403 });
       const data = await fs.promises.readFile(file);
-      return new Response(data, { headers: { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' } });
+      // app:// serves privileged app pages. Remote content must never frame
+      // them (shell-UI spoofing inside a webview), but the app shell itself may
+      // frame its own pages (e.g. preview panes) — hence 'self', not DENY.
+      return new Response(data, {
+        headers: {
+          'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+          'content-security-policy': "frame-ancestors 'self'",
+        },
+      });
     } catch {
       return new Response('Not found', { status: 404 });
     }
@@ -84,20 +112,18 @@ function stripHeader(headers, name) {
   for (const key of Object.keys(headers)) if (key.toLowerCase() === name) delete headers[key];
 }
 
+// Windcros identifies itself honestly: the default Electron user agent (which
+// already carries the app name/version and the Electron token) is left exactly
+// as Chromium builds it, and no request headers are rewritten to imitate
+// another browser. The only outbound change is defaulting a missing
+// Accept-Language so sites pick a sensible locale; response handling below
+// exists so the app's own app:// pages can fetch() cross-origin for features
+// like search suggestions.
 function setupFrameFriendlySession(ses) {
-  // Present as plain Chromium (many sites block or degrade for "Electron").
-  const ua = app.userAgentFallback
-    .replace(/\s?Electron\/\S+/i, '')
-    .replace(new RegExp(`\\s?${app.getName().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\/\\S+`, 'i'), '');
-  ses.setUserAgent(ua);
-
-  // Keep outbound headers consistent with a normal Chrome browser — Google and
-  // other engines flag requests that lack a browser-like Accept-Language.
+  // Keep outbound headers consistent: only default a missing Accept-Language.
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = { ...details.requestHeaders };
     headers['Accept-Language'] = headers['Accept-Language'] || ['en-US,en;q=0.9'];
-    stripHeader(headers, 'sec-ch-ua-platform');
-    headers['Sec-CH-Ua-Platform'] = [`"${process.platform === 'darwin' ? 'macOS' : process.platform === 'linux' ? 'Linux' : 'Windows'}"`];
     callback({ requestHeaders: headers });
   });
 
@@ -114,43 +140,203 @@ function setupFrameFriendlySession(ses) {
   });
 }
 
-// ------------------------------- permissions --------------------------------
-function permissionKeys(permission, details) {
-  switch (permission) {
-    case 'media': {
-      const types = (details && details.mediaTypes) || [];
-      const keys = [];
-      if (types.includes('video')) keys.push('camera');
-      if (types.includes('audio')) keys.push('microphone');
-      return keys.length ? keys : ['camera', 'microphone'];
-    }
-    case 'geolocation': return ['geolocation'];
-    case 'notifications': return ['notifications'];
-    case 'clipboard-read': return ['clipboard'];
-    case 'clipboard-sanitized-write': return null; // always fine
-    case 'fullscreen':
-    case 'pointerLock':
-    case 'keyboardLock':
-    case 'idle-detection':
-    case 'window-management': return null; // harmless / user-gesture driven
-    default: return undefined; // unknown -> deny
-  }
+// ---------------------------------------------------------------------------
+// Auto-translate-applied browsing pages to English.
+//
+// src/patches/translate.js is injected into every tab. It detects a non-English
+// page, translates its visible text to English (via Google's no-key batch
+// endpoint), and shows a small top banner: "Text was translated to English".
+// Only browsed pages get it — never the app:// shell.
+// ---------------------------------------------------------------------------
+const TRANSLATE_SRC = (() => {
+  try { return fs.readFileSync(path.join(SRC_DIR, 'patches', 'translate.js'), 'utf8'); }
+  catch { return ''; }
+})();
+
+function injectTranslate(contents) {
+  if (!TRANSLATE_SRC || !contents || contents.isDestroyed()) return;
+  // Never auto-translate auth/account pages — rewriting a login flow or showing
+  // the translate banner there is unwanted and can break sign-in.
+  try {
+    const host = new URL(contents.getURL() || '').hostname.toLowerCase();
+    const isAuthHost = /(^|\.)(accounts\.google\.com|accounts\.|login\.|signin\.|mail\.|myaccount|account)(\.|$)/.test(host);
+    if (isAuthHost) return;
+  } catch { /* keep translating if the URL is unparsable */ }
+  contents.executeJavaScript(TRANSLATE_SRC).catch(() => {});
 }
 
-function valueFor(host, key) {
-  const site = sitePermissions[host] || sitePermissions[`www.${host}`] || {};
-  return site[key] || permissionDefaults[key] || 'ask';
+// ---------------------------------------------------------------------------
+// HTTPS-first + lookalike-domain protection.
+//
+// 1. HTTPS-first: main-frame navigations in webviews are upgraded from http://
+//    to https:// where possible. If the https load fails with a TLS/SSL error,
+//    we fall back to the original http:// URL once and stop upgrading that URL
+//    for the rest of the session (avoids redirect loops and http-only sites).
+// 2. Lookalike domains: before connecting to a host that uses internationalized
+//    (punycode) or mixed-script/confusable characters that could visually mimic
+//    another domain, we ask the user to confirm. The choice is remembered for
+//    the session so it is asked at most once per host.
+// ---------------------------------------------------------------------------
+function setupNavigationSecurity(ses) {
+  // httpsUpgrade: webContentsId -> the http:// URL we upgraded (for fallback).
+  const httpsUpgrade = new Map();
+  // skippedUpgrade: http:// URLs that failed https and must not be re-upgraded.
+  const skippedUpgrade = new Set();
+  // lookalikeSeen: host -> boolean (user decided once this session).
+  const lookalikeSeen = new Map();
+  const isMainFrameNav = (t) => t === 'mainFrame' || t === 'main-frame';
+
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    const wc = details.webContents;
+    if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') {
+      callback({});
+      return;
+    }
+    // A webview rendering remote content must never load the privileged app://
+    // origin in ANY frame — top-level navigation, redirect, iframe, or any
+    // other subresource — even via a request that bypasses will-navigate.
+    if (isAppProtocolUrl(details.url)) {
+      callback({ cancel: true });
+      return;
+    }
+    // The remaining HTTPS-first / lookalike logic only applies to top-level
+    // navigations; subframe traffic passes through untouched.
+    if (!isMainFrameNav(details.resourceType)) {
+      callback({});
+      return;
+    }
+    const url = details.url;
+    const isHttp = /^http:\/\//i.test(url);
+    const isHttps = /^https:\/\//i.test(url);
+    if (!isHttp && !isHttps) { callback({}); return; }
+
+    // --- Lookalike / homograph warning (main-frame navigations only) ---
+    let host;
+    try { host = new URL(url).hostname; } catch { host = ''; }
+    if (host && isSuspiciousHost(host) && !lookalikeSeen.get(host)) {
+      lookalikeSeen.set(host, true); // ask once per host per session
+      Promise.resolve(decideSourceIsTrusted(host, url)).then((allow) => {
+        if (!allow) { lookalikeSeen.delete(host); return callback({ cancel: true }); }
+        // User confirmed — continue as a normal navigation (with HTTPS upgrade).
+        if (shouldUpgradeHttp(url, skippedUpgrade)) { httpsUpgrade.set(wc.id, url); return callback({ redirectURL: 'https://' + url.slice(7) }); }
+        callback({});
+      }).catch(() => callback({}));
+      return;
+    }
+
+    // --- HTTPS-first upgrade ---
+    if (shouldUpgradeHttp(url, skippedUpgrade)) {
+      httpsUpgrade.set(wc.id, url);
+      callback({ redirectURL: 'https://' + url.slice(7) });
+      return;
+    }
+    callback({});
+  });
+
+  ses.webRequest.onErrorOccurred((details) => {
+    const wc = details.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    const orig = httpsUpgrade.get(wc.id);
+    if (!orig) return;
+    if (shouldFallBackAfterTlsError(details.url, details.error)) {
+      httpsUpgrade.delete(wc.id);
+      // The upgraded https load failed for a TLS reason -> use the original http
+      // and stop trying to upgrade this URL this session (prevents redirect loops).
+      skippedUpgrade.add(orig);
+      wc.loadURL(orig).catch(() => {});
+    }
+  });
 }
+
+// Ask once whether to allow connecting to a host we flagged as a potential
+// lookalike. Returns a Promise<boolean>.
+function decideSourceIsTrusted(host, url) {
+  return dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    buttons: ['Connect anyway', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Possible lookalike site',
+    message: `This address uses international/confusable characters that can look like another site.`,
+    detail: `${host}\n\nOnly continue if you are sure this is the site you meant to visit.`,
+  }).then(({ response }) => response === 0).catch(() => false);
+}
+
+// ---------------------------------------------------------------------------
+// Local Safe-Browsing-style phishing/malware check.
+//
+// Consults a bundled blocklist (src/blocklist.json) and cancels main-frame
+// navigation to a blocked host. It ships empty so there are no false positives;
+// populate src/blocklist.json from a trusted feed (PhishTank, OpenPhish) or by
+// manual curation. Unlike Google's Safe Browsing API this needs no key, no
+// backend and no network at decision time, at the cost of requiring an operator
+// to keep the list fresh.
+// ---------------------------------------------------------------------------
+const BLOCKLIST_FILE = () => path.join(SRC_DIR, 'blocklist.json');
+let safeBrowsingSeen = new Map(); // host -> boolean (asked once per session)
+
+function loadBlocklist() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(BLOCKLIST_FILE(), 'utf8') || '{}');
+    const entries = Array.isArray(raw.domains) ? raw.domains : [];
+    return entries.filter(isValidBlocklistEntry);
+  } catch { return []; }
+}
+
+function setupSafeBrowsing(ses) {
+  const blocklist = loadBlocklist();
+  safeBrowsingSeen = new Map();
+  if (blocklist.length === 0) return; // nothing configured — no interception
+
+  const isMainFrameNav = (t) => t === 'mainFrame' || t === 'main-frame';
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    const wc = details.webContents;
+    if (!wc || wc.isDestroyed() || wc.getType() !== 'webview' || !isMainFrameNav(details.resourceType)) {
+      callback({});
+      return;
+    }
+    let host;
+    try { host = new URL(details.url).hostname; } catch { host = ''; }
+    if (!isBlockedHost(host, blocklist)) { callback({}); return; }
+    if (safeBrowsingSeen.get(host)) { callback({ cancel: true }); return; } // already decided
+    safeBrowsingSeen.set(host, true); // ask at most once per host per session
+    dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Go to blocked page anyway', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Potentially dangerous site',
+      message: `Windcros blocked a connection to a site on its list of potentially harmful pages.`,
+      detail: `${host}\n\nOnly continue if you are sure this site is safe.`,
+    }).then(({ response }) => {
+      if (response !== 0) return callback({ cancel: true });
+      // User chose to proceed — stop blocking this host for the session.
+      safeBrowsingSeen.delete(host);
+      callback({});
+    }).catch(() => callback({ cancel: true }));
+  });
+}
+
+// ------------------------------- permissions --------------------------------
+// `permissionKeys` and `evaluatePermission` are defined in ./security-core
+// (pure, unit-tested). `decide` below drives the prompt flow on top of them.
 
 async function decide(host, keys) {
   let allAllowed = true;
+  const env = { sessionDecisions, sitePermissions, permissionDefaults };
   for (const key of keys) {
-    const value = valueFor(host, key);
-    if (value === 'block') return false;
-    if (value === 'allow') continue;
     const cacheKey = `${host}|${key}`;
-    if (sessionDecisions.has(cacheKey)) {
-      if (!sessionDecisions.get(cacheKey)) return false;
+    const result = evaluatePermission(key, host, env);
+    // An explicit choice made this session (Allow/Block) is authoritative and
+    // wins over any site/default setting. Without this, a per-site Block would
+    // be silently ignored whenever a global default is 'allow'.
+    if (result.authoritative) {
+      if (!result.allowed) return false; // hard Block
+      continue; // explicitly allowed this session
+    }
+    if (result.ask !== true) {
+      // Blocked or allowed by a site/default value — no dialog needed.
+      if (!result.allowed) return false;
       continue;
     }
     let pending = pendingDecisions.get(cacheKey);
@@ -188,7 +374,15 @@ function setupPermissions(ses) {
     if (keys === undefined) return false;
     if (keys === null) return true;
     const host = hostOf(requestingOrigin || '');
-    return keys.every((key) => valueFor(host, key) === 'allow' || sessionDecisions.get(`${host}|${key}`) === true);
+    const env = { sessionDecisions, sitePermissions, permissionDefaults };
+    return keys.every((key) => {
+      const result = evaluatePermission(key, host, env);
+      // An explicit session decision is authoritative: a per-site Block must
+      // deny even if a global/site default is 'allow', and an Allow must be
+      // honored regardless of the default. A "needs asking" key resolves to
+      // false here (check handler never shows a dialog), as before.
+      return result.allowed === true;
+    });
   });
 }
 
@@ -224,10 +418,42 @@ function setupIpProtection(ses) {
       return;
     }
     const pageHost = hostOf(contents.getURL() || '') || hostOf(details.url);
-    decide(pageHost, ['ipAddress'])
+    decideIpAccess(pageHost)
       .then((allowed) => callback({ cancel: !allowed }))
       .catch(() => callback({}));
   });
+}
+
+// ---------------------------------------------------------------------------
+// Persistent IP-protection decisions.
+//
+// The Allow/Block choice for IP-echo hosts is stored in the in-memory
+// sessionDecisions map, which `windcros:sync-permissions` clears on every
+// settings change and which is gone on restart. Without a durable copy, a user
+// who blocks an IP-checker would be re-prompted over and over. We keep a small
+// per-host file in userData and consult it before ever prompting again.
+const IP_DECISIONS_FILE = () => path.join(app.getPath('userData'), 'ip-decisions.json');
+let ipDecisions = {}; // host -> true (Allow) | false (Block)
+
+function loadIpDecisions() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(IP_DECISIONS_FILE(), 'utf8') || '{}');
+    ipDecisions = raw && typeof raw === 'object' ? raw : {};
+  } catch { ipDecisions = {}; }
+}
+function saveIpDecisions() {
+  try { fs.writeFileSync(IP_DECISIONS_FILE(), JSON.stringify(ipDecisions), { mode: 0o600 }); } catch { /* ignore */ }
+}
+
+// Resolve whether a page host may fetch its public IP. A previously recorded
+// decision (file) wins; otherwise fall back to the standard interactive decide()
+// path (site/default settings, then a one-time prompt) and record the result on
+// disk so it survives restarts and settings syncs.
+async function decideIpAccess(host) {
+  if (host && (host in ipDecisions)) return ipDecisions[host];
+  const allowed = await decide(host, ['ipAddress']);
+  if (host) { ipDecisions[host] = allowed; saveIpDecisions(); }
+  return allowed;
 }
 
 // -------------------------------- downloads ---------------------------------
@@ -240,27 +466,66 @@ function uniquePath(dir, name) {
 }
 
 function setupDownloads(ses) {
+  // id -> { item, savePath } so the renderer can pause/resume/cancel a download.
+  const activeDownloads = new Map();
+  // Deduplicate a single user gesture that fires will-download twice for the
+  // same URL within a couple of seconds (typical when a link's navigation AND
+  // a Content-Disposition download both trigger, or Save-as + the site's own
+  // download fire together). Legitimate separate downloads of the same file
+  // from different tabs/actions are spaced out enough to pass through.
+  const recentUrls = new Map(); // url -> last startedAt
+
+  const snapshot = (id, item, savePath, state) => ({
+    id,
+    filename: path.basename(savePath),
+    url: item.getURL(),
+    sizeBytes: item.getTotalBytes(),
+    receivedBytes: item.getReceivedBytes(),
+    isPaused: item.isPaused && item.isPaused(),
+    state,
+    mimeType: item.getMimeType() || 'application/octet-stream',
+  });
+
+  const broadcast = (id, item, savePath, state) => send('windcros:download', snapshot(id, item, savePath, state));
+
   ses.on('will-download', (_event, item) => {
+    const url = item.getURL();
+    const now = Date.now();
+    // Guard against a double-firing will-download for the same URL within 2s.
+    const last = recentUrls.get(url);
+    if (last && now - last < 2000) { recentUrls.delete(url); item.cancel(); return; }
+    recentUrls.set(url, now);
+    // Prune stale entries so the map can't grow unbounded.
+    for (const [u, t] of recentUrls) if (now - t > 5000) recentUrls.delete(u);
+
     const id = `dl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const savePath = uniquePath(app.getPath('downloads'), item.getFilename() || 'download');
     item.setSavePath(savePath);
-    const startedAt = Date.now();
-    const snapshot = (state) => ({
-      id,
-      filename: path.basename(savePath),
-      url: item.getURL(),
-      sizeBytes: item.getTotalBytes(),
-      receivedBytes: item.getReceivedBytes(),
-      state,
-      startedAt,
-      mimeType: item.getMimeType() || 'application/octet-stream',
-    });
-    send('windcros:download', snapshot('in-progress'));
-    item.on('updated', () => send('windcros:download', snapshot('in-progress')));
+    activeDownloads.set(id, { item, savePath });
+
+    broadcast(id, item, savePath, 'in-progress');
+    item.on('updated', () => broadcast(id, item, savePath, 'in-progress'));
     item.once('done', (_e, state) => {
-      send('windcros:download', snapshot(state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'failed'));
+      activeDownloads.delete(id);
+      const finalState = state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'failed';
+      broadcast(id, item, savePath, finalState);
       if (state === 'completed') shell.showItemInFolder(savePath);
     });
+  });
+
+  // Pause / resume / cancel a download from the renderer's download manager.
+  ipcMain.on('windcros:download-control', (_e, payload) => {
+    const id = String((payload && payload.id) || '');
+    const action = String((payload && payload.action) || '');
+    const entry = activeDownloads.get(id);
+    if (!entry) return;
+    try {
+      if (action === 'pause') entry.item.pause();
+      else if (action === 'resume') entry.item.resume();
+      else if (action === 'cancel') entry.item.cancel();
+    } catch { /* item may have already finished */ }
+    const entry2 = activeDownloads.get(id); // refresh in case cancel removed it
+    if (entry2) broadcast(id, entry2.item, entry2.savePath, 'in-progress');
   });
 }
 
@@ -474,28 +739,30 @@ async function rpcDisconnect() {
 
 async function rpcUpdate(enabled, payload) {
   const mode = 'electron-ipc';
-  if (!enabled || !payload || !payload.appId) { await rpcDisconnect(); return { connected: false, mode }; }
+  // IPC args are untrusted renderer input: validate shape before use.
+  if (!enabled || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    await rpcDisconnect();
+    return { connected: false, mode };
+  }
+  const appId = String(payload.appId || '');
+  if (!isValidRpcAppId(appId)) { await rpcDisconnect(); return { connected: false, mode }; }
   let Client;
   try { ({ Client } = require('@xhayper/discord-rpc')); } catch { return { connected: false, mode }; }
   try {
-    if (rpcClient && rpcAppId !== payload.appId) await rpcDisconnect();
+    if (rpcClient && rpcAppId !== appId) await rpcDisconnect();
     if (!rpcClient) {
-      rpcClient = new Client({ clientId: String(payload.appId) });
-      rpcAppId = payload.appId;
+      rpcClient = new Client({ clientId: appId });
+      rpcAppId = appId;
       rpcClient.on('ready', () => { rpcReady = true; });
       rpcClient.on('disconnected', () => { rpcReady = false; });
       await rpcClient.login();
       rpcReady = true;
     }
-    const activity = {
-      details: payload.details, state: payload.state,
-      largeImageKey: payload.largeImageKey, largeImageText: payload.largeImageText,
-      smallImageKey: payload.smallImageKey, smallImageText: payload.smallImageText,
-      instance: false,
-    };
-    if (payload.startTimestamp) activity.startTimestamp = payload.startTimestamp;
-    if (Array.isArray(payload.buttons) && payload.buttons.length) activity.buttons = payload.buttons.slice(0, 2);
-    await rpcClient.user.setActivity(activity);
+    // sanitizeRpcActivity (security-core) strips control characters, redacts
+    // e-mail addresses, caps lengths, drops any URL field, and replaces
+    // authentication-related activity with a neutral "Signing in" — so login
+    // pages, credentials, tokens and e-mail addresses can never reach Discord.
+    await rpcClient.user.setActivity(sanitizeRpcActivity(payload));
     return { connected: true, mode };
   } catch {
     await rpcDisconnect(); // Discord not running / not reachable; the next update retries.
@@ -575,6 +842,28 @@ const UPDATE_REPO = 'Samiyyan/windcros';
 function autoUpdateEnabled() {
   return !process.env.CI && process.env.WINDCROS_DISABLE_AUTOUPDATE !== '1'
     && process.env.WINDCROS_DISABLE_AUTOUPDATE !== 'true';
+}
+
+// Persisted "auto update from next time" preference. When the user ticks the
+// checkbox in the update popup, future updates install automatically in the
+// background instead of asking each time. Stored in userData so it survives
+// restart, but cleared by windcros:sync-settings style flows as needed.
+const AUTO_UPDATE_PREF_FILE = () => path.join(app.getPath('userData'), 'auto-update-pref.json');
+let autoUpdatePrefCached = null; // t/f/undefined if not loaded yet
+
+function getAutoUpdatePref() {
+  if (autoUpdatePrefCached !== null) return autoUpdatePrefCached;
+  try {
+    const raw = JSON.parse(fs.readFileSync(AUTO_UPDATE_PREF_FILE(), 'utf8') || '{}');
+    autoUpdatePrefCached = raw.enabled === true;
+  } catch { autoUpdatePrefCached = false; }
+  return autoUpdatePrefCached;
+}
+function setAutoUpdatePref(enabled) {
+  autoUpdatePrefCached = enabled === true;
+  try {
+    fs.writeFileSync(AUTO_UPDATE_PREF_FILE(), JSON.stringify({ enabled: autoUpdatePrefCached }), { mode: 0o600 });
+  } catch { /* non-fatal */ }
 }
 
 function isNewerVersionMain(latest, current) {
@@ -696,6 +985,32 @@ try {
 }
 
 let backgroundUpdateRunning = false;
+// Remember each release we've already notified the user about so the 3-min
+// checker doesn't re-show the popup for the same version over and over.
+let lastNotifiedVersion = '';
+let lastLatestVersion = ''; // latest we know about (even if auto-installing)
+
+// Download + silently install the given release (Windows). The renderer is told
+// "installing" (not "updated") until the new build actually launches.
+async function startAutoInstall(release, notes) {
+  const latest = String((release && release.tag_name) || '').replace(/^v/i, '');
+  const asset = pickUpdateAssetMain(release);
+  if (!asset || !asset.browser_download_url) return false;
+  sendUpdateProgress({ state: 'auto-downloading', version: latest, received: 0, total: asset.size || 0 });
+  const destination = path.join(app.getPath('temp'), path.basename(new URL(asset.browser_download_url).pathname));
+  await downloadAssetVerified(asset.browser_download_url, destination, asset.size, (received, total) => {
+    sendUpdateProgress({ state: 'auto-downloading', version: latest, received, total });
+  });
+  sendUpdateProgress({ state: 'auto-installing', version: latest, notes: String(notes || '').slice(0, 400) });
+  // Give the popup a moment to render, then hand the install to the detached
+  // helper and quit so the installer can replace this build.
+  setTimeout(() => {
+    runInstallerSilently(destination, latest);
+    setTimeout(() => app.quit(), 2000);
+  }, 5000);
+  return true;
+}
+
 async function runBackgroundUpdate() {
   if (!autoUpdateEnabled()) return;
   if (backgroundUpdateRunning) return;
@@ -705,6 +1020,7 @@ async function runBackgroundUpdate() {
     const release = JSON.parse(raw.toString('utf8'));
     const latest = String((release && release.tag_name) || '').replace(/^v/i, '');
     if (!latest || !isNewerVersionMain(latest, app.getVersion())) return;
+    lastLatestVersion = latest;
     const asset = pickUpdateAssetMain(release);
     if (!asset || !asset.browser_download_url) return;
 
@@ -719,28 +1035,24 @@ async function runBackgroundUpdate() {
     } catch { /* changelog is optional */ }
     if (!notes && typeof release.body === 'string') notes = release.body;
 
-    if (process.platform === 'win32') {
-      // Windows: download fully, verify the size, then install silently and
-      // restart. The popup says "installing" (not "updated") until the new
-      // version launches.
-      sendUpdateProgress({ state: 'auto-downloading', version: latest, received: 0, total: asset.size || 0 });
-      const destination = path.join(app.getPath('temp'), path.basename(new URL(asset.browser_download_url).pathname));
-      await downloadAssetVerified(asset.browser_download_url, destination, asset.size, (received, total) => {
-        sendUpdateProgress({ state: 'auto-downloading', version: latest, received, total });
-      });
+    if (getAutoUpdatePref()) {
+      // "Auto update from next time" is on → install silently in the background.
+      await startAutoInstall(release, notes);
+      return;
+    }
 
-      sendUpdateProgress({ state: 'auto-installing', version: latest, notes: notes.slice(0, 400) });
-      // Give the popup a moment to render, then hand the install to the
-      // detached helper and quit so the installer can replace this build.
-      setTimeout(() => {
-        runInstallerSilently(destination, latest);
-        setTimeout(() => app.quit(), 2000);
-      }, 5000);
+    // Otherwise: show the popup offering to update, with an "auto from next time"
+    // checkbox. Don't re-prompt for the same version we already asked about.
+    if (lastNotifiedVersion === latest) return;
+    lastNotifiedVersion = latest;
+    if (process.platform === 'win32') {
+      // Windows: the popup's Update button triggers a silent background install.
+      sendUpdateProgress({ state: 'update-available', version: latest, url: release.html_url || '', notes: notes.slice(0, 400), autoEnabledNow: false });
     } else {
       // macOS / Linux: never force-restart or silently install. Show a manual
       // download notice and open the release page so the user can grab the
       // correct package themselves.
-      sendUpdateProgress({ state: 'update-available', version: latest, url: release.html_url || '', notes: notes.slice(0, 400) });
+      sendUpdateProgress({ state: 'update-available', version: latest, url: release.html_url || '', notes: notes.slice(0, 400), platform: process.platform });
       const releaseUrl = release.html_url || `https://github.com/${UPDATE_REPO}/releases/latest`;
       setTimeout(() => { shell.openExternal(releaseUrl).catch(() => {}); }, 2500);
     }
@@ -748,6 +1060,29 @@ async function runBackgroundUpdate() {
   finally {
     backgroundUpdateRunning = false;
   }
+}
+
+// User tapped "Update" (and possibly "auto from next time") in the popup.
+async function handleUpdateChoice(autoNextTime) {
+  if (typeof autoNextTime === 'boolean') setAutoUpdatePref(autoNextTime);
+  try {
+    const raw = await fetchBuffer(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`);
+    const release = JSON.parse(raw.toString('utf8'));
+    const latest = String((release && release.tag_name) || '').replace(/^v/i, '');
+    if (!latest || !isNewerVersionMain(latest, app.getVersion())) return;
+    let notes = '';
+    try {
+      const changesAsset = (release.assets || []).find((a) => /changes?\.txt|changelog/i.test(a.name || ''));
+      if (changesAsset) notes = (await fetchBuffer(changesAsset.browser_download_url)).toString('utf8');
+    } catch { /* optional */ }
+    if (!notes && typeof release.body === 'string') notes = release.body;
+    if (process.platform === 'win32') {
+      await startAutoInstall(release, notes);
+    } else {
+      const releaseUrl = release.html_url || `https://github.com/${UPDATE_REPO}/releases/latest`;
+      shell.openExternal(releaseUrl).catch(() => {});
+    }
+  } catch { /* offline or API hiccup */ }
 }
 
 function setupIpc() {
@@ -758,7 +1093,7 @@ function setupIpc() {
     else if (action === 'close') mainWindow.close();
   });
   ipcMain.handle('windcros:download-update', (_e, url) => {
-    if (typeof url !== 'string' || !/^https:\/\/github\.com\//i.test(url)) {
+    if (typeof url !== 'string' || !isAllowedUpdateUrl(url)) {
       return { error: 'Invalid update URL.' };
     }
     return downloadAndInstallUpdate(url).catch((error) => {
@@ -766,11 +1101,18 @@ function setupIpc() {
       return { error: String(error && error.message || error) };
     });
   });
+  // The update popup's "Update" button (+ optional "auto update from next time").
+  ipcMain.on('windcros:update-choice', (_e, payload) => {
+    handleUpdateChoice(!!(payload && payload.auto)).catch(() => {});
+  });
   ipcMain.handle('windcros:discord-rpc', (_e, enabled, payload) => rpcUpdate(!!enabled, payload));
   ipcMain.handle('windcros:app-version', () => app.getVersion());
   ipcMain.on('windcros:sync-permissions', (_e, defaults, sites) => {
-    if (defaults && typeof defaults === 'object') permissionDefaults = { ...permissionDefaults, ...defaults };
-    if (sites && typeof sites === 'object') sitePermissions = sites;
+    // Input comes from the renderer over IPC, so whitelist/validate it before
+    // it becomes permission policy. Unrecognized keys/values/hosts are dropped.
+    const { defaults: cleanDefaults, sites: cleanSites } = sanitizePermissionState(defaults, sites);
+    permissionDefaults = { ...permissionDefaults, ...cleanDefaults };
+    sitePermissions = cleanSites;
     sessionDecisions.clear();
   });
 }
@@ -953,15 +1295,127 @@ app.on('second-instance', () => {
   mainWindow.focus();
 });
 
+// ---------------------------------------------------------------------------
+// Sign-in popup windows.
+//
+// OAuth/sign-in popups (window.open) open as real popup windows that share the
+// opening tab's session and are sandboxed like every other web surface — no
+// preload, so there is no IPC bridge into a popup. Google sign-in popups
+// instead show a friendly screen offering to continue in the system browser:
+// Google rejects sign-ins from embedded browsers, and opening the page
+// externally does not (and must not appear to) sign the user in inside
+// Windcros — system-browser cookies are not shared with the app.
+//
+// Because popups have no preload, the blocked screen talks back to main through
+// windcros:// navigation URLs intercepted in handlePopupNavigation below.
+// ---------------------------------------------------------------------------
+
+function handlePopupNavigation(popup, event, target) {
+  const url = String(target || '');
+  // The windcros:// action URLs are only meaningful on our own blocked screen.
+  // Remote popup content can never load app:// pages, so gating on the popup's
+  // current URL prevents an unrelated site from silently triggering the
+  // system-browser hand-off (or closing windows) via location.href tricks.
+  const onOurScreen = String(popup.webContents.getURL() || '').toLowerCase().startsWith(APP_ORIGIN);
+  if (url.startsWith('windcros://open-external?')) {
+    event.preventDefault();
+    if (onOurScreen) {
+      let external = '';
+      try { external = new URL(url).searchParams.get('url') || ''; } catch { /* keep empty */ }
+      // Only validated https URLs are ever handed to the system browser —
+      // javascript:, file: and custom schemes never reach shell.openExternal.
+      if (isHttpsUrl(external)) shell.openExternal(external).catch(() => {});
+    }
+    popup.close();
+    return;
+  }
+  if (url === 'windcros://close-popup') {
+    event.preventDefault();
+    if (onOurScreen) popup.close();
+    return;
+  }
+  // Only web destinations may be navigated to inside a popup: http(s) freely
+  // (normal browsing), about:blank as a transient document. Privileged and
+  // unknown schemes — app:, file:, javascript:, custom protocols — are
+  // cancelled for both direct navigations and redirects.
+  if (!/^https?:\/\//i.test(url) && url !== 'about:blank') event.preventDefault();
+}
+
+// Shared popup construction: same session as the opener tab, sandboxed, no
+// preload, scheme-validated navigation, nested popups following the same rules.
+function createPopupWindow(parentContents) {
+  const popup = new BrowserWindow({
+    width: 520, height: 660, minWidth: 320, minHeight: 420,
+    title: 'Windcros', backgroundColor: '#0b0d13', autoHideMenuBar: true, show: false,
+    webPreferences: {
+      // Same session/cookies as the tab that opened the popup; sandboxed like
+      // every other web surface. No preload: popups are plain web content.
+      session: parentContents.session,
+      sandbox: true, contextIsolation: true, nodeIntegration: false,
+    },
+  });
+  popup.once('ready-to-show', () => popup.show());
+  popup.webContents.on('will-navigate', (event, target) => handlePopupNavigation(popup, event, target));
+  popup.webContents.on('will-redirect', (event, target) => handlePopupNavigation(popup, event, target));
+  // Nested popups (providers that open a second window) go through the exact
+  // same routing as top-level popups — Google sign-in gets the blocked screen
+  // there too, and every popup inherits the same navigation rules.
+  popup.webContents.setWindowOpenHandler(({ url: nested }) => {
+    if (/^https?:\/\//i.test(nested)) routePopup(popup.webContents, nested);
+    return { action: 'deny' };
+  });
+  return popup;
+}
+
+// One routing decision for every popup request, top-level or nested.
+function routePopup(parentContents, url) {
+  if (isGoogleSignInUrl(url) && isAuthPopupRequest(parentContents.getURL(), url)) {
+    openSignInBlockedPopup(parentContents, url);
+  } else {
+    openPopupWindow(parentContents, url);
+  }
+}
+
+function openPopupWindow(parentContents, url) {
+  const popup = createPopupWindow(parentContents);
+  popup.loadURL(url).catch(() => {});
+  return popup;
+}
+
+// The friendly "Google doesn't allow sign-in here" screen in Windcros's style.
+function openSignInBlockedPopup(parentContents, originalUrl) {
+  const popup = createPopupWindow(parentContents);
+  popup.loadURL(`${APP_ORIGIN}/signin-blocked.html?u=${encodeURIComponent(originalUrl)}`).catch(() => {});
+  return popup;
+}
+
 app.on('web-contents-created', (_event, contents) => {
   // DevTools keyboard shortcuts (F12 / Ctrl+Shift+I / Ctrl+Shift+J) on every page and the shell.
   setupDevToolsShortcuts(contents);
   if (contents.getType() === 'webview') {
-    // target=_blank / window.open inside a tab opens a new in-app tab.
+    // target=_blank / window.open inside a tab: authentication popups are
+    // detected structurally (auth endpoints, OAuth query shape, opener context —
+    // see isAuthPopupRequest in security-core). Google rejects sign-ins from
+    // embedded browsers, so Google auth popups get a friendly system-browser
+    // screen; every other popup opens as a normal sandboxed popup window
+    // sharing the tab's session. Ordinary website popups keep working.
     contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//i.test(url)) send('windcros:open-url', url);
+      if (/^https?:\/\//i.test(url)) routePopup(contents, url);
       return { action: 'deny' };
     });
+    // A webview renders arbitrary remote content; it must never be able to load
+    // the privileged app:// origin (the shell UI and its files). Cancel both
+    // direct navigations and redirects to app://.
+    contents.on('will-navigate', (event, url) => {
+      if (isAppProtocolUrl(url)) event.preventDefault();
+    });
+    contents.on('will-redirect', (event, url) => {
+      if (isAppProtocolUrl(url)) event.preventDefault();
+    });
+    // Auto-translate non-English pages (browsing tabs only). Auth/account pages
+    // are excluded so sign-in flows are never rewritten or bannered.
+    contents.on('dom-ready', () => injectTranslate(contents));
+    contents.on('did-finish-load', () => injectTranslate(contents));
     setupWebContentsContextMenu(contents);
   } else {
     // The app shell: right-click gives edit/DevTools actions too.
@@ -978,15 +1432,18 @@ app.on('web-contents-created', (_event, contents) => {
 app.whenReady().then(() => {
   registerAppProtocol();
   const ses = session.defaultSession;
+  loadIpDecisions(); // restore persisted IP-protection decisions
   setupFrameFriendlySession(ses);
   setupPermissions(ses);
   setupIpProtection(ses);
+  setupNavigationSecurity(ses);
+  setupSafeBrowsing(ses);
   setupDownloads(ses);
   setupIpc();
   createWindow();
-  // Background auto-update: shortly after launch, then every 6 hours.
+  // Background auto-update: shortly after launch, then every 3 minutes.
   setTimeout(() => { runBackgroundUpdate(); }, 20000);
-  setInterval(() => { runBackgroundUpdate(); }, 6 * 60 * 60 * 1000);
+  setInterval(() => { runBackgroundUpdate(); }, 3 * 60 * 1000);
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
