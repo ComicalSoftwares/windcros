@@ -1,18 +1,4 @@
 'use strict';
-/* Windcros patch — floating Notepad.
- *
- * The home page no longer shows a large permanently-visible Notepad panel. It
- * is collapsed by default and an "Open Notepad" button opens it as a floating
- * card. Everything here is additive CSS classes + a body-level button; the
- * notepad textarea stays in React's tree untouched (so its typed text is never
- * wiped by a reconciliation).
- *
- * Open/close is driven ONLY by the button toggle and Escape. We deliberately do
- * NOT close on "click the dimmed backdrop": previously that mousedown handler
- * would fire even when the click landed on the textarea, so clicking to type
- * closed the panel (which read as "can't type in notepad"). Focus the textarea
- * once opened so typing works immediately.
- */
 (() => {
   const NOTEPAD_TEXTAREA = 'textarea[placeholder^="Write notes"]';
   const NOTEPAD_AREA = `div.z-10:has(> div > div.wc-glass > ${NOTEPAD_TEXTAREA})`;
@@ -40,7 +26,6 @@
     document.body.classList.remove('wc-notepad-open');
     syncNotepad();
   };
-  // Escape closes the panel. (No mousedown-to-close: see header comment.)
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && document.body.classList.contains('wc-notepad-open')) closeNotepad();
   });

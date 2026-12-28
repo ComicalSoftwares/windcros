@@ -26,7 +26,6 @@
   const htmlLang = (document.documentElement && document.documentElement.lang || '').toLowerCase();
   if (htmlLang && (htmlLang === 'en' || htmlLang.startsWith('en-'))) return;
 
-  // ---- Collect visible text nodes (smallest text-bearing leaves) -------------
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const el = node.parentElement;
@@ -51,7 +50,6 @@
   }
   if (nodes.length === 0) return;
 
-  // ---- Translation + revert state -------------------------------------------
   const originals = nodes.map((n) => n.nodeValue);
   const textNodesWithIdx = nodes.map((n, i) => ({ n, i }));
 

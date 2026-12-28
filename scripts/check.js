@@ -7,7 +7,11 @@ let failed = false;
 const fail = (msg) => { console.error('✗ ' + msg); failed = true; };
 const ok = (msg) => console.log('✓ ' + msg);
 
-for (const file of ['electron/main.js', 'electron/preload.js', 'electron/security-core.js', 'src/ui-fixes.js', 'src/patches/translate.js', 'test/security.test.js', 'scripts/check.js', 'scripts/capture-smoke.js']) {
+for (const file of [
+  'electron/main.js', 'electron/preload.js', 'electron/security-core.js', 'electron/chrome-extensions.js',
+  'src/ui-fixes.js', 'src/patches/translate.js', 'src/patches/refresh.js', 'src/patches/extensions.js', 'src/patches/shortcuts.js', 'src/patches/extension-button.js',
+  'test/security.test.js', 'test/chrome-extensions.test.js', 'scripts/check.js', 'scripts/capture-smoke.js',
+]) {
   try { new (require('vm').Script)(fs.readFileSync(path.join(root, file), 'utf8'), { filename: file }); ok(`${file} parses`); }
   catch (e) { fail(`${file}: ${e.message}`); }
 }

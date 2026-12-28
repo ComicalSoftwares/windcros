@@ -1,11 +1,3 @@
-/* Windcros — darker + flatter theme (CSS-only revamp).
- *
- * Overrides the compiled UI's design tokens to push the existing dark theme
- * darker, flatter and simpler: near-black surfaces, thinner/dimmer borders, and
- * reduced shadow + rounding so elements read as quiet, minimal planes rather
- * than heavy cards. Pure :root overrides ride on the tokens the bundle already
- * consumes, so this can't break layout — it only recolors/reskins.
- */
 :root,
 .dark {
   /* Backgrounds — deeper, calmer blacks. */

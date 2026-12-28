@@ -17,17 +17,21 @@ const os = require('os');
 const path = require('path');
 
 // The capture walk writes these files, in order. The last one only exists if
-// the whole walk (permission prompt + all page loads) ran to completion.
+// the whole walk (permission prompt + all page loads + refresh checks) ran to
+// completion.
 const EXPECTED = [
   '01-home.png',
   '02-notepad-open.png',
   '04-settings.png',
+  '04b-extensions.png',
   '09-ip-guard-allow.png',
+  '11-toolbar-reload.png',
+  '13-page-focus-reload.png',
 ];
 
 const RESULT_PNG = '09-ip-guard-allow.png'; // written last, right before app.quit()
 
-const TIMEOUT_MS = Number(process.env.CAPTURE_SMOKE_TIMEOUT_MS) || 180000;
+const TIMEOUT_MS = Number(process.env.CAPTURE_SMOKE_TIMEOUT_MS) || 300000;
 
 function main() {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'windcros-capture-smoke-'));
@@ -77,6 +81,20 @@ function main() {
     // IP-guard prompt path AND every preceeding page load completed.
     if (failed && !fs.existsSync(path.join(outDir, RESULT_PNG))) {
       console.error('[smoke] the final capture was never produced — a patch likely broke the bundle.');
+    }
+
+    // The walk asserts refresh/navigation behavior itself: every user refresh
+    // action must produce exactly one load on exactly one tab ([refresh-check]
+    // PASS lines; FAIL on double loads or missed reloads), the Extensions
+    // settings section must render ([extensions-ui]) and Ctrl+H / Ctrl+J must
+    // open their tabs ([shortcut-check]).
+    for (const line of stdout.split('\n')) {
+      if (/\[refresh-check\].*FAIL/.test(line)) fail(`refresh regression: ${line.trim()}`);
+      if (/\[refresh-check\]/.test(line)) console.log('[smoke] ' + line.trim());
+      if (/\[extensions-ui\].*FAIL/.test(line)) fail(`extensions UI regression: ${line.trim()}`);
+      if (/\[extensions-ui\]/.test(line)) console.log('[smoke] ' + line.trim());
+      if (/\[shortcut-check\].*FAIL/.test(line)) fail(`shortcut regression: ${line.trim()}`);
+      if (/\[shortcut-check\]/.test(line)) console.log('[smoke] ' + line.trim());
     }
 
     if (stderr) {

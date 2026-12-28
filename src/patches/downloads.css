@@ -1,8 +1,3 @@
-/* Windcros — download progress bars.
- *
- * Styles the progress row injected by patches/downloads.js into the "Recent
- * Downloads" dialog.
- */
 [data-windcros-download-progress] {
   margin-top: 6px;
 }

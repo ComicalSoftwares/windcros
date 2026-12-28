@@ -1,9 +1,3 @@
-/* Windcros — floating Notepad.
- *
- * The home page's permanently visible Notepad panel is collapsed; the "Open
- * Notepad" button (injected by patches/notepad.js) opens it as a floating card.
- * Selectors only — React-managed DOM is never touched.
- */
 div.z-10:has(> div > div.wc-glass > textarea[placeholder^="Write notes"]) {
   display: none;
 }

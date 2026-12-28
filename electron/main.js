@@ -21,7 +21,11 @@ const {
   isAuthPopupRequest,
   sanitizeRpcActivity,
   isValidRpcAppId,
+  isReloadKeyInput,
+  browserShortcutTarget,
+  isAllowedTabUrl,
 } = require('./security-core');
+const { setupChromeExtensionImport } = require('./chrome-extensions');
 
 // ---------------------------------------------------------------------------
 // Windcros desktop shell
@@ -33,7 +37,9 @@ const {
 
 const APP_ORIGIN = 'app://windcros';
 const SRC_DIR = path.join(__dirname, '..', 'src');
-const ICON = path.join(__dirname, '..', 'build', 'icon.png');
+const ICON = path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+
+if (process.platform === 'win32') app.setAppUserModelId('com.windcros.browser');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -47,7 +53,11 @@ protocol.registerSchemesAsPrivileged([
 // window without the "already running" lock quitting it immediately. Must be set
 // before requestSingleInstanceLock() below (that's what keys the lock on).
 if (process.env.WINDCROS_CAPTURE) {
-  app.setPath('userData', path.join(app.getPath('temp'), 'windcros-capture-profile'));
+  // Unique per run: a shared profile would accumulate restored tabs in
+  // localStorage (windcros.tabs.v1), and session restore eagerly loads every
+  // restored tab's webview — polluting the load counter the capture walk uses
+  // as its regression signal.
+  app.setPath('userData', path.join(app.getPath('temp'), `windcros-capture-profile-${Date.now()}`));
   // The capture window sits off-screen; keep rendering at full rate anyway.
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -690,11 +700,38 @@ function setupDevToolsShortcuts(contents) {
         if (!contents.isDestroyed()) contents.toggleDevTools();
       });
       _event.preventDefault();
-    } else if (meta && input.key.toLowerCase() === 'j') {
+    } else if (meta && input.shift && input.key.toLowerCase() === 'j') {
+      // Ctrl+Shift+J opens the console (Ctrl+J is Downloads, like Chrome).
       if (contents.isDevToolsOpened()) contents.closeDevTools();
       else contents.openDevTools({ mode: 'detach' });
       _event.preventDefault();
     }
+  });
+}
+
+// Browser-conventional tab shortcuts on browsing tabs. With page content
+// focused, Ctrl+H / Ctrl+J never reach the app shell, so they are handled here
+// per webview: Ctrl+H opens History, Ctrl+J opens Downloads — each as its own
+// tab via the shell's regular open-url flow (exactly one tab per key press).
+function setupWebviewBrowserShortcuts(contents) {
+  contents.on('before-input-event', (event, input) => {
+    const target = browserShortcutTarget(input);
+    if (!target) return;
+    event.preventDefault();
+    send('windcros:open-url', target);
+  });
+}
+
+// Reload shortcuts on browsing tabs. When page content has focus, F5 / Ctrl+R /
+// Cmd+R are delivered to the webview's own render process and would never reach
+// the app shell's keydown handler — so they must be handled here, per webview.
+// Each user-initiated refresh must produce exactly one reload, so the key event
+// is consumed and a single reload() is issued.
+function setupWebviewReloadShortcuts(contents) {
+  contents.on('before-input-event', (event, input) => {
+    if (!isReloadKeyInput(input)) return;
+    event.preventDefault();
+    try { contents.reload(); } catch { /* webview may be mid-teardown */ }
   });
 }
 
@@ -1115,6 +1152,11 @@ function setupIpc() {
     sitePermissions = cleanSites;
     sessionDecisions.clear();
   });
+  // Keyboard shortcuts (patches/shortcuts.js) ask the shell to open a tab. The
+  // URL is renderer input: only known internal pages and web pages pass.
+  ipcMain.on('windcros:open-in-new-tab', (_e, url) => {
+    if (isAllowedTabUrl(url)) send('windcros:open-url', url);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1159,10 +1201,20 @@ async function captureScreenshots(dir) {
     return Promise.resolve({ response: 0 });
   };
   // Count every webview page load so the capture log doubles as a regression
-  // check: switching back to an open tab must NOT increase the counter.
+  // check: switching back to an open tab must NOT increase the counter, and
+  // each refresh action below must add exactly one load to exactly one tab.
   let webviewLoads = 0;
+  const perWcLoads = new Map(); // webContentsId -> did-start-loading count
+  let lastWebviewWc = null;
   app.on('web-contents-created', (_event, contents) => {
-    if (contents.getType() === 'webview') contents.on('did-start-loading', () => { webviewLoads += 1; });
+    if (contents.getType() === 'webview') {
+      lastWebviewWc = contents;
+      contents.on('did-start-loading', () => {
+        webviewLoads += 1;
+        perWcLoads.set(contents.id, (perWcLoads.get(contents.id) || 0) + 1);
+        console.log(`[load-probe] #${webviewLoads} wc=${contents.id} url=${contents.getURL()} pending=${contents.pendingURL || ''}`);
+      });
+    }
   });
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const shot = async (name) => {
@@ -1207,6 +1259,46 @@ async function captureScreenshots(dir) {
   count = await openAndAwait('windcros://settings', count);
   await wait(1500);
   await shot('04-settings.png');
+  // Extensions settings section (patch-injected): the nav entry and panel must
+  // render, and "Import from Chrome" must reach the read-only scan/confirm
+  // view. The walk never clicks the final Import button — no real import here.
+  await mainWindow.webContents.executeJavaScript(
+    `(() => { document.getElementById('wc-ext-nav')?.click(); })()`,
+  ).catch(() => {});
+  await wait(800);
+  await mainWindow.webContents.executeJavaScript(
+    `(() => { document.querySelector('[data-wc-ext-import]')?.click(); })()`,
+  ).catch(() => {});
+  await wait(4000); // scan reads the local Chrome profile (read-only)
+  await shot('04b-extensions.png');
+  const extPanelOk = await mainWindow.webContents.executeJavaScript(
+    `(() => { const panel = document.getElementById('wc-ext-panel'); return !!panel && panel.style.display !== 'none' && panel.textContent.length > 0; })()`,
+  ).catch(() => false);
+  console.log(`[extensions-ui] settings section renders: ${extPanelOk ? 'PASS' : 'FAIL'}`);
+  // Return to the general section so the rest of the walk starts from a known UI state.
+  await mainWindow.webContents.executeJavaScript(`(() => {
+    for (const button of document.querySelectorAll('nav button')) {
+      if (button.textContent.includes('General & Search')) button.click();
+    }
+  })()`).catch(() => {});
+  await wait(500);
+  // Ctrl+H / Ctrl+J (shell focus): each must open exactly one new tab with the
+  // matching internal page.
+  const shortcutCheck = async (name, key, titleHint) => {
+    const before = await tabCount();
+    await mainWindow.webContents.executeJavaScript(
+      `window.dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',ctrlKey:true,bubbles:true}))`,
+    ).catch(() => {});
+    await wait(3000);
+    const after = await tabCount();
+    const pageShown = await mainWindow.webContents.executeJavaScript(
+      `document.body.textContent.includes('${titleHint}')`,
+    ).catch(() => false);
+    const ok = after === before + 1 && pageShown;
+    console.log(`[shortcut-check] Ctrl+${key.toUpperCase()} opens ${titleHint}: ${ok ? 'PASS' : 'FAIL'} (tabs +${after - before}, page ${pageShown ? 'shown' : 'not shown'})`);
+  };
+  await shortcutCheck('history', 'h', 'Browsing History');
+  await shortcutCheck('downloads', 'j', 'Downloads');
   count = await openAndAwait('https://en.wikipedia.org/wiki/Web_browser', count);
   await shot('05-wikipedia.png');
   // Switch back to the GitHub tab: the load counter must stay put (no reload).
@@ -1241,6 +1333,56 @@ async function captureScreenshots(dir) {
   count = await openAndAwait('https://api.ipify.org?format=json', count);
   await wait(2500);
   await shot('09-ip-guard-allow.png');
+  // ---------------------------------------------------------------------
+  // Refresh / navigation regression checks. Each entry prints a
+  // [refresh-check] line; scripts/capture-smoke.js fails the run on FAIL.
+  // One user action must produce exactly one load on exactly one webview.
+  // ---------------------------------------------------------------------
+  const countDelta = (before) => {
+    const deltas = [];
+    for (const [id, n] of perWcLoads) {
+      const d = n - (before.get(id) || 0);
+      if (d > 0) deltas.push(d);
+    }
+    return deltas;
+  };
+  const refreshCheck = async (name, action, settleMs) => {
+    const before = new Map(perWcLoads);
+    await action();
+    await wait(settleMs);
+    const deltas = countDelta(before);
+    const total = deltas.reduce((a, b) => a + b, 0);
+    const ok = deltas.length === 1 && deltas[0] === 1;
+    console.log(`[refresh-check] ${name}: loads=+${total} tabs=${deltas.length} ${ok ? 'PASS' : 'FAIL'}`);
+    return ok;
+  };
+  const clickReloadButton = () => mainWindow.webContents.executeJavaScript(
+    `(() => { document.querySelector('button[title="Reload (Ctrl+R)"]')?.click(); })()`,
+  ).catch(() => {});
+
+  await wait(2000); // let the IP-guard tab from shot 09 settle fully
+  // Navigation: opening a page must load it exactly once (no src-attr reload).
+  await refreshCheck('navigate to example.com', () => {
+    send('windcros:open-url', 'https://example.com');
+  }, 9000);
+  await shot('10-example.png');
+  // Toolbar Reload button: exactly one reload of the visible tab.
+  await refreshCheck('toolbar reload button', clickReloadButton, 6000);
+  await shot('11-toolbar-reload.png');
+  // Ctrl+R with the shell focused (delegated to the webviews by refresh.js).
+  await refreshCheck('Ctrl+R (shell focus)', () => mainWindow.webContents.executeJavaScript(
+    `window.dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,bubbles:true}))`,
+  ).catch(() => {}), 6000);
+  await shot('12-ctrl-r-shell.png');
+  // Refresh while page content has focus. The real F5/Ctrl+R delivery happens
+  // through before-input-event in main (isReloadKeyInput); sendInputEvent can't
+  // synthesize that stage, so the walk exercises the same primitive the handler
+  // calls — one reload() on the focused tab's webContents — and asserts the
+  // load accounting is exactly one.
+  await refreshCheck('webview reload (page-focus primitive)', () => {
+    try { lastWebviewWc.reload(); } catch { /* gone */ }
+  }, 6000);
+  await shot('13-page-focus-reload.png');
   app.quit();
 }
 
@@ -1393,6 +1535,10 @@ app.on('web-contents-created', (_event, contents) => {
   // DevTools keyboard shortcuts (F12 / Ctrl+Shift+I / Ctrl+Shift+J) on every page and the shell.
   setupDevToolsShortcuts(contents);
   if (contents.getType() === 'webview') {
+    // F5 / Ctrl+R refresh the focused tab with exactly one reload (page focus).
+    setupWebviewReloadShortcuts(contents);
+    // Ctrl+H / Ctrl+J open History / Downloads (page focus).
+    setupWebviewBrowserShortcuts(contents);
     // target=_blank / window.open inside a tab: authentication popups are
     // detected structurally (auth endpoints, OAuth query shape, opener context —
     // see isAuthPopupRequest in security-core). Google rejects sign-ins from
@@ -1440,6 +1586,8 @@ app.whenReady().then(() => {
   setupSafeBrowsing(ses);
   setupDownloads(ses);
   setupIpc();
+  const extensionImporter = setupChromeExtensionImport({ session: ses, send });
+  extensionImporter.restoreImportedExtensions(); // Electron forgets loaded extensions at exit
   createWindow();
   // Background auto-update: shortly after launch, then every 3 minutes.
   setTimeout(() => { runBackgroundUpdate(); }, 20000);

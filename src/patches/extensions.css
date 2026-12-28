@@ -1,0 +1,151 @@
+/* Nav entry — matches the settings page's nav buttons. */
+button#wc-ext-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  color: var(--wc-muted, #687386);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: left;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 12px;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+button#wc-ext-nav:hover {
+  color: var(--wc-ink, #151821);
+  background: var(--wc-surface, rgba(125, 140, 165, 0.08));
+}
+
+button#wc-ext-nav.wc-ext-nav-active {
+  color: #fff;
+  background: var(--accent, #2563eb);
+  border-radius: 12px;
+}
+
+/* While the Extensions section is active, the built-in nav button for the
+ * React section underneath keeps its accent styling — dim it so only one nav
+ * entry reads as active. React restores it on the next section switch. */
+nav.wc-ext-nav-active-mode > button:not(#wc-ext-nav) {
+  color: var(--wc-muted, #687386) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Panel — sits inside the settings <main> card. */
+.wc-ext-panel {
+  color: var(--wc-ink, #151821);
+  font-size: 12px;
+}
+
+.wc-ext-body {
+  margin-top: 14px;
+}
+
+.wc-ext-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px;
+  background: var(--wc-surface-2, rgba(125, 140, 165, 0.08));
+  border: 1px solid var(--wc-border-color, rgba(125, 140, 165, 0.35));
+  border-radius: 12px;
+  max-width: 640px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.wc-ext-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wc-ext-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wc-ext-meta {
+  flex-shrink: 0;
+  color: var(--wc-muted, #687386);
+  font-size: 11px;
+}
+
+.wc-ext-notice {
+  max-width: 640px;
+  padding: 10px;
+  color: var(--wc-muted, #687386);
+  background: var(--wc-surface-2, rgba(125, 140, 165, 0.08));
+  border: 1px solid var(--wc-border-color, rgba(125, 140, 165, 0.35));
+  border-radius: 12px;
+}
+
+.wc-ext-notice p + p {
+  margin-top: 6px;
+}
+
+button.wc-ext-primary,
+button.wc-ext-secondary {
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  border: none;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+button.wc-ext-primary {
+  color: #fff;
+  background: var(--accent, #2563eb);
+}
+
+button.wc-ext-primary:hover {
+  filter: brightness(1.08);
+}
+
+button.wc-ext-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+  filter: none;
+}
+
+button.wc-ext-secondary {
+  color: var(--wc-ink, #151821);
+  background: var(--wc-surface-2, rgba(125, 140, 165, 0.08));
+  border: 1px solid var(--wc-border-color, rgba(125, 140, 165, 0.35));
+}
+
+button.wc-ext-secondary:hover {
+  background: var(--wc-surface, rgba(125, 140, 165, 0.14));
+}
+
+/* Progress meter */
+.wc-ext-progress {
+  position: relative;
+  width: min(420px, 100%);
+  height: 8px;
+  margin-top: 10px;
+  overflow: hidden;
+  background: var(--wc-surface-2, rgba(125, 140, 165, 0.18));
+  border-radius: 999px;
+}
+
+.wc-ext-progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent, #2563eb);
+  border-radius: 999px;
+  transition: width 200ms ease;
+}

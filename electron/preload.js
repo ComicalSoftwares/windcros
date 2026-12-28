@@ -24,4 +24,10 @@ contextBridge.exposeInMainWorld('windcrosDesktop', {
   controlDownload: (id, action) => ipcRenderer.send('windcros:download-control', { id, action }),
   onOpenUrl: (callback) => subscribe('windcros:open-url', callback),
   onUpdateProgress: (callback) => subscribe('windcros:update-progress', callback),
+  openInNewTab: (url) => ipcRenderer.send('windcros:open-in-new-tab', String(url)),
+  scanChromeExtensions: () => ipcRenderer.invoke('windcros:extensions-scan'),
+  listImportedExtensions: () => ipcRenderer.invoke('windcros:extensions-list'),
+  importChromeExtensions: () => ipcRenderer.invoke('windcros:extensions-import'),
+  openExtensionOptions: (id) => ipcRenderer.invoke('windcros:extensions-open-options', String(id)),
+  onExtensionsProgress: (callback) => subscribe('windcros:extensions-progress', callback),
 });

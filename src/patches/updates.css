@@ -1,4 +1,3 @@
-/* Windcros — background auto-update notice (injected by patches/updates.js). */
 #wc-update-toast {
   position: fixed;
   z-index: 10000;

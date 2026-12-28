@@ -1,11 +1,4 @@
 'use strict';
-/* Windcros patch — background auto-update notice.
- *
- * The main process checks GitHub, downloads the new installer and installs it
- * silently on Windows. macOS and Linux get a manual-download notice. This side
- * announces the state: "installing" (never "updated") until the new version has
- * actually launched.
- */
 (() => {
   const desktop = window.windcrosDesktop;
   if (!desktop || typeof desktop.onUpdateProgress !== 'function') return;

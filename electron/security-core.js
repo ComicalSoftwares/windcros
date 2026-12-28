@@ -350,6 +350,44 @@ function isValidRpcAppId(appId) {
   return /^[0-9]{5,25}$/.test(String(appId || ''));
 }
 
+// Is this before-input-event key press a page-refresh shortcut (F5 or
+// Ctrl+R / Cmd+R)? Used by the per-webview reload handler in electron/main.js
+// so that refresh works even when page content — not the app shell — has
+// keyboard focus. Shift variants (Ctrl+Shift+R etc.) are deliberately not
+// matched here; Alt must never trigger a reload.
+function isReloadKeyInput(input) {
+  if (!input || input.type !== 'keyDown' || input.alt) return false;
+  const key = String(input.key || '').toLowerCase();
+  if (key === 'f5') return true;
+  return key === 'r' && !input.shift && (input.control === true || input.meta === true);
+}
+
+// Browser-conventional Ctrl+H / Ctrl+J shortcuts (History / Downloads), matched
+// with the same before-input-event shape as isReloadKeyInput. Returns the
+// windcros:// page they open, or null when the key combo is not one of them.
+function browserShortcutTarget(input) {
+  if (!input || input.type !== 'keyDown' || input.alt || input.shift) return null;
+  if (!(input.control === true || input.meta === true)) return null;
+  const key = String(input.key || '').toLowerCase();
+  if (key === 'h') return 'windcros://history';
+  if (key === 'j') return 'windcros://downloads';
+  return null;
+}
+
+// URLs a renderer may ask the shell to open in a new tab via the
+// windcros:open-in-new-tab IPC: our own known internal pages and ordinary web
+// pages. Everything else (file:, javascript:, unknown windcros:// pages, …) is
+// rejected so a compromised renderer can't aim the shell at arbitrary URLs.
+const INTERNAL_PAGES = new Set([
+  'home', 'settings', 'bookmarks', 'downloads', 'history', 'permissions',
+]);
+
+function isAllowedTabUrl(url) {
+  if (typeof url !== 'string') return false;
+  if (/^windcros:\/\/[a-z]+$/.test(url)) return INTERNAL_PAGES.has(url.slice('windcros://'.length));
+  return isHttpsUrl(url) || /^http:\/\//i.test(url);
+}
+
 module.exports = {
   CONFUSABLES,
   hasConfusables,
@@ -373,4 +411,7 @@ module.exports = {
   isValidRpcAppId,
   containsAuthIndicator,
   sanitizeRpcText,
+  isReloadKeyInput,
+  browserShortcutTarget,
+  isAllowedTabUrl,
 };

@@ -1,19 +1,12 @@
-/* Windcros — ui-fixes stylesheet loader.
- *
- * This is the single entry that `electron/main.js` injects. It imports each
- * feature's stylesheet from `src/patches/` so they're easy to find and edit on
- * their own:
- *
- *   patches/base.css       — shared font/design tokens
- *   patches/tabs.css       — tab bar reveal-on-hover behavior
- *   patches/downloads.css  — download progress bars
- *   patches/notepad.css    — floating Notepad button + panel
- *   patches/updates.css    — background auto-update toast
- *   patches/theme-dark.css — darker + flatter overall theme
- */
 @import "patches/base.css";
 @import "patches/tabs.css";
 @import "patches/downloads.css";
 @import "patches/notepad.css";
 @import "patches/updates.css";
 @import "patches/theme-dark.css";
+@import "patches/extensions.css";
+
+#wc-ext-toolbar-btn,
+#wc-ext-toolbar-popup {
+  display: none !important;
+}

@@ -1,10 +1,4 @@
 'use strict';
-/* Windcros patch — download progress + pause/resume/cancel controls.
- *
- * Reads download events from the desktop bridge and renders a live progress
- * bar, plus Pause/Resume/Cancel buttons, into each row of the "Recent
- * Downloads" dialog. Also auto-opens the downloads popup when a download starts.
- */
 (() => {
   const downloads = new Map();
   const progressSelector = '[data-windcros-download-progress]';
