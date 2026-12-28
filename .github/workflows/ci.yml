@@ -1,0 +1,86 @@
+name: CI
+
+# Every push to main and every pull request builds full installers for
+# Windows, macOS and Linux. Download them from the run's "Artifacts" section.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint & sanity checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  smoke:
+    name: Capture smoke (bundle regression)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npm ci
+      # Runs the full WINDCROS_CAPTURE UI walk on a virtual display and fails if
+      # the bundle patches don't render, so version bumps can't silently break UI.
+      - run: xvfb-run --auto-servernum -a npm run smoke
+
+  build:
+    name: Build (${{ matrix.artifact }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist:win
+            artifact: windows
+          - os: macos-latest
+            script: dist:mac
+            artifact: macos
+          - os: ubuntu-latest
+            script: dist:linux
+            artifact: linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Package (bundles Chromium via Electron)
+        run: npm run ${{ matrix.script }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: windcros-${{ matrix.artifact }}-${{ github.sha }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.tar.gz
